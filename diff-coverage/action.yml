@@ -14,7 +14,7 @@ inputs:
     description: Minimum percentage of changed lines covered.
     default: '80'
   diff-cover-version:
-    description: Version of diff-cover, run with pipx, or installed with pip --user when pipx is missing.
+    description: Version of diff-cover, run with pipx, else a venv, else pip --user.
     default: '10.6.0'
 outputs:
   passed:
@@ -37,9 +37,14 @@ runs:
         if command -v pipx >/dev/null 2>&1; then
           run=(pipx run --spec "diff-cover==${DIFF_COVER_VERSION}" diff-cover)
         else
-          python3 -m pip install --user "diff-cover==${DIFF_COVER_VERSION}"
-          export PATH="$HOME/.local/bin:$PATH"
-          run=(diff-cover)
+          if python3 -m venv "$RUNNER_TEMP/dc"; then
+            "$RUNNER_TEMP/dc/bin/pip" install "diff-cover==${DIFF_COVER_VERSION}"
+            run=("$RUNNER_TEMP/dc/bin/diff-cover")
+          else
+            python3 -m pip install --user --break-system-packages "diff-cover==${DIFF_COVER_VERSION}"
+            export PATH="$HOME/.local/bin:$PATH"
+            run=(diff-cover)
+          fi
         fi
         rc=0
         "${run[@]}" "$REPORT" \
