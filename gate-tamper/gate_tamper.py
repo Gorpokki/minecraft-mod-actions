@@ -83,22 +83,40 @@ def is_gradle_build(path):
     return posixpath.basename(path) in GRADLE_FILES or path.startswith('gradle/')
 
 
+def file_names(file):
+    """The file's path, and its earlier path when the pull request renames it."""
+    return [file['filename']] + ([file['previous_filename']] if file.get('previous_filename') else [])
+
+
+def patch_lines(file, sign):
+    """Lines of the file's patch that start with sign, without that sign."""
+    return [line[1:] for line in (file.get('patch') or '').split('\n') if line.startswith(sign)]
+
+
+def patch_cut(file, added, removed, gradle):
+    """True when the API left out all or part of the file's patch."""
+    return len(added) < file.get('additions', 1) or (gradle and len(removed) < file.get('deletions', 1))
+
+
+def threshold_lines(path, lines, threshold):
+    return [f'{path}: changed threshold line: {line.strip()}' for line in lines if threshold.search(line)]
+
+
+def marker_lines(path, added):
+    return [f'{path}: added {tool} suppression marker: {line.strip()}'
+            for line in added for tool, marker in MARKERS if marker.search(line)]
+
+
 def file_changes(file, paths, threshold):
     """Lines that describe each gate change in one entry of the pull request's file list."""
-    path = file['filename']
-    names = [path] + ([file['previous_filename']] if file.get('previous_filename') else [])
+    path, names = file['filename'], file_names(file)
     if any(matches(name, spec) for name in names for spec in paths):
         return [f'{path}: changed gate file']
-    lines = (file.get('patch') or '').split('\n')
-    added = [line[1:] for line in lines if line.startswith('+')]
-    removed = [line[1:] for line in lines if line.startswith('-')]
+    added, removed = patch_lines(file, '+'), patch_lines(file, '-')
     gradle = any(is_gradle_build(name) for name in names)
-    if len(added) < file.get('additions', 1) or (gradle and len(removed) < file.get('deletions', 1)):
+    if patch_cut(file, added, removed, gradle):
         return [f'{path}: the API left out all or part of its patch, so it needs review']
-    found = [f'{path}: changed threshold line: {line.strip()}'
-             for line in (added + removed if gradle else []) if threshold.search(line)]
-    return found + [f'{path}: added {tool} suppression marker: {line.strip()}'
-                    for line in added for tool, marker in MARKERS if marker.search(line)]
+    return threshold_lines(path, added + removed if gradle else [], threshold) + marker_lines(path, added)
 
 
 def gate_changes(files, changed_files, paths, threshold):
