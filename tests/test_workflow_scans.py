@@ -18,7 +18,8 @@ import yaml
 REPO = Path(__file__).resolve().parent.parent
 JOBS = yaml.safe_load((REPO / '.github/workflows/quality.yml').read_text(encoding='utf-8'))['jobs']
 # The steps of each job that scan workflows. The other code job steps have their own tests.
-SCANS = {'workflows': None, 'code': ('Check workflows for supply-chain risks', 'Check out the composite actions',
+SCANS = {'workflows': None, 'code': ('Trust the workspace for git', 'Check workflows for supply-chain risks',
+                                     'Check out the composite actions',
                                      'Fail on poutine findings on changed lines')}
 # zizmor-action installs zizmor from its PyPI wheel. The CI job installs the same version with pip.
 ZIZMOR = shutil.which('zizmor')
@@ -78,8 +79,8 @@ def runs(step, passed, context):
 class Runner:
     """Runs job steps in one workspace with a shared RUNNER_TEMP, as one runner would."""
 
-    def __init__(self, workspace, temp):
-        self.workspace, self.temp = workspace, temp
+    def __init__(self, workspace, temp, env=None):
+        self.workspace, self.temp, self.env = workspace, temp, env or {}
         self.path_file = temp / 'github_path'
         self.path_file.touch()
         self.log = []
@@ -88,8 +89,11 @@ class Runner:
         path = os.pathsep.join([*self.path_file.read_text().split(), os.environ['PATH']])
         result = subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', script],
                                 cwd=self.workspace, capture_output=True, text=True,
-                                env={**os.environ, **env, 'PATH': path, 'RUNNER_TEMP': str(self.temp),
-                                     'GITHUB_PATH': str(self.path_file), 'GITHUB_ACTION_PATH': str(action_path)})
+                                env={**os.environ, **self.env, **env, 'PATH': path, 'RUNNER_TEMP': str(self.temp),
+                                     'GITHUB_PATH': str(self.path_file), 'GITHUB_ACTION_PATH': str(action_path),
+                                     'GITHUB_WORKSPACE': str(self.workspace),
+                                     # Steps that run `git config --global` change this file, not the user's.
+                                     'GIT_CONFIG_GLOBAL': str(self.temp / 'gitconfig')})
         self.log.append(result.stdout + result.stderr)
         return result.returncode == 0
 
@@ -143,7 +147,7 @@ class WorkflowScanTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tools.cleanup()
 
-    def pull_request(self, change):
+    def pull_request(self, change, env=None):
         """A repository whose main branch has a risky workflow, checked out at one pull request commit."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -163,7 +167,7 @@ class WorkflowScanTest(unittest.TestCase):
         temp = Path(tmp.name, 'temp')
         temp.mkdir()
         shutil.copytree(Path(self.tools.name, 'bin'), temp / 'bin')
-        runner = Runner(workspace, temp)
+        runner = Runner(workspace, temp, env)
         runner.path_file.write_text(f'{temp / "bin"}\n')
         return runner
 
@@ -180,6 +184,14 @@ class WorkflowScanTest(unittest.TestCase):
 
     def test_changed_lines_pass_with_findings_only_on_unchanged_lines(self):
         runner = self.pull_request(lambda w: (w / 'README.md').write_text('# fixture, changed\n'))
+        self.assertEqual({'workflows': True, 'code': True}, self.scan(runner, True), runner.log)
+
+    def test_changed_lines_pass_in_a_workspace_another_user_owns(self):
+        # A self-hosted runner can leave the workspace owned by another user, for example after a container job.
+        # git then does not trust the repository, and `git diff` exits 129 unless the job trusts the workspace.
+        # GIT_CONFIG_NOSYSTEM drops a system safe.directory, such as one a hosted runner image sets.
+        runner = self.pull_request(lambda w: (w / 'README.md').write_text('# fixture, changed\n'),
+                                   {'GIT_TEST_ASSUME_DIFFERENT_OWNER': '1', 'GIT_CONFIG_NOSYSTEM': '1'})
         self.assertEqual({'workflows': True, 'code': True}, self.scan(runner, True), runner.log)
 
     def test_whole_repository_fails_on_findings_on_unchanged_lines(self):
