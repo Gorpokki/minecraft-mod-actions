@@ -59,6 +59,12 @@ Set `java: false` when the repository has no Gradle build, and `prose: false` wh
       prose: false
 ```
 
+### Prove the gate can still fail
+
+Set `canary: true` to add the canary job. It checks out this repository at `actions-ref` and runs the complexity gate on a planted fixture in `test-fixtures/complexity-canary/`. The fixture has one method above the CCN limit. The job passes only when the gate step fails and reports at least one finding. A gate that passes, is skipped, or fails before it scores the fixture fails the job. The default is `false`, so a caller that does not set it runs as before. This repository's own CI runs the same job on every pull request.
+
+Nothing scores `test-fixtures/`. The canary job is its only reader, and the `code` job checks out this repository after its scans, so a caller's Qlty and poutine runs never see it.
+
 ### Pin by full commit SHA
 
 Pin every `uses:` to a full 40-character commit SHA with the release in a comment. A tag can be moved or deleted. A SHA cannot. This applies to this repository's actions and to reusable workflow calls too. Let Dependabot bump the pins.

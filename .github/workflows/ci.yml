@@ -58,3 +58,33 @@ jobs:
           python3 -m unittest discover -s complexity-ratchet
           python3 -m unittest discover -s sarif-changed-lines
           python3 -m unittest discover -s pr-body-lint
+
+  canary:
+    name: Prove the complexity gate can fail
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # The fixture method is above the CCN limit, so this step must fail. continue-on-error keeps the job going
+      # so the next step can check how it ended.
+      - name: Run the complexity gate on the planted fixture
+        id: gate
+        continue-on-error: true
+        uses: ./complexity-ratchet
+        with:
+          pathspec: test-fixtures/complexity-canary/*
+          extensions: .java
+      # A skipped or passing gate fails the job. So does a gate that failed before it scored the fixture.
+      - name: Pass only when the gate failed on the fixture
+        env:
+          OUTCOME: ${{ steps.gate.outcome }}
+          FINDINGS: ${{ steps.gate.outputs.findings }}
+        run: |
+          if [ "$OUTCOME" = failure ] && [ "${FINDINGS:-0}" -ge 1 ]; then
+            echo "The gate failed on the fixture with $FINDINGS finding(s), as it must."
+          else
+            echo "::error::The gate did not fail on the planted fixture (outcome: $OUTCOME, findings: ${FINDINGS:-none}). It can no longer catch a function above the limit."
+            exit 1
+          fi
