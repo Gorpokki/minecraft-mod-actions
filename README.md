@@ -43,6 +43,21 @@ Your repository supplies the configs the jobs read: `.qlty/qlty.toml` and `.qlty
 
 Set `changed-lines-only: true` to gate only changed lines, for example on a pull request that merges upstream code. Vale prose checks every Markdown file in both modes.
 
+### Run on your own runner, or skip a job
+
+A job that starts with `uses:` cannot choose its runner, so the workflow takes it as an input. `runs-on` is one runner label and defaults to `ubuntu-24.04`, so a caller that does not set it runs as before. Pass the label of a self-hosted runner to run every job there. The `code` job runs in a container, so that runner needs Docker.
+
+Set `java: false` when the repository has no Gradle build, and `prose: false` when it has no `.vale.ini`. Both default to `true`. A skipped job shows as skipped in the run.
+
+```yaml
+    with:
+      actions-ref: <the same 40-char-sha>
+      runs-on: ${{ needs.pick.outputs.runner || 'private-my-repo' }}
+      changed-lines-only: true
+      java: false
+      prose: false
+```
+
 ### Pin by full commit SHA
 
 Pin every `uses:` to a full 40-character commit SHA with the release in a comment. A tag can be moved or deleted. A SHA cannot. This applies to this repository's actions and to reusable workflow calls too. Let Dependabot bump the pins.
