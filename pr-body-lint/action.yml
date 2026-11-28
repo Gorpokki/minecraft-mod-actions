@@ -1,0 +1,30 @@
+name: PR body lint
+description: Fail when a pull request body misses a standard section, the Change sketch, before and after evidence, or the Code quality line.
+inputs:
+  body:
+    description: The pull request body, passed through the environment and never into a shell script.
+    required: true
+  pr-number:
+    description: Pull request number. The changed file list comes from the GitHub API for this number.
+    required: true
+  repository:
+    description: Repository in owner/name form.
+    default: ${{ github.repository }}
+  github-token:
+    description: Token that can read the pull request's files, which needs pull-requests read.
+    default: ${{ github.token }}
+  code-extensions:
+    description: File extensions that count as code, separated by spaces or commas. Empty uses the default list in the README.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Check the pull request body
+      shell: bash
+      env:
+        PR_BODY: ${{ inputs.body }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        GITHUB_REPOSITORY: ${{ inputs.repository }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        CODE_EXTENSIONS: ${{ inputs.code-extensions }}
+      run: python3 "$GITHUB_ACTION_PATH/pr_body_lint.py"

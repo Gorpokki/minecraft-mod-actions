@@ -1,0 +1,75 @@
+name: PR body lint
+
+# Reusable check that a pull request body carries the standard sections:
+#   - the headings Context, Change, Evidence, Merge Danger and Not covered, each once, as level-2 headings.
+#     A research pull request may use "Executive summary" in place of Change.
+#   - a show-me sketch in the Change section: a fenced code block, a Mermaid block or an image.
+#   - the words "before" and "after" in the Evidence section.
+#   - a "Code quality:" line with at least one digit, when the pull request changes a code file.
+# On failure the check lists every missing item and fails. The body and the changed file list are read from the
+# event and the API on every run, so an edit of the body is checked again. Extensions that count as code are set
+# by code-extensions (default in the README); json is not code.
+#
+# The job is named "Check PR body". Its check run is named "<caller job name> / Check PR body", where the caller
+# job name is the `name:` of the caller job, or its id when it has no `name:`. With the caller job below the check
+# is "pr-body / Check PR body". A repository lists that exact string as a required check.
+#
+# The caller must grant pull-requests: read and contents: read. A called workflow can lower the token's scope
+# but never raise it. Trigger on opened and edited so a body edit is checked, and on synchronize and reopened so
+# the check also reports on every new commit, which a required check needs. A caller job:
+#
+#   on:
+#     pull_request:
+#       types: [opened, edited, synchronize, reopened]
+#   permissions:
+#     contents: read
+#     pull-requests: read
+#   jobs:
+#     pr-body:
+#       uses: Gorpokki/minecraft-mod-actions/.github/workflows/pr-body-lint.yml@<40-char-sha> # vX.Y.Z
+#       with:
+#         actions-ref: <the same 40-char-sha>
+
+on:
+  workflow_call:
+    inputs:
+      actions-ref:
+        description: Commit SHA of this repository, the same one the caller pins this workflow to. Its composite action is checked out at this ref.
+        type: string
+        required: true
+      runs-on:
+        description: Runner label for the job, one label, for example the label of a self-hosted runner.
+        type: string
+        default: ubuntu-24.04
+      code-extensions:
+        description: File extensions that count as code, separated by spaces or commas. Empty uses the default list in the README.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  lint:
+    name: Check PR body
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 5
+    steps:
+      - name: Check out the composite action
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: Gorpokki/minecraft-mod-actions
+          ref: ${{ inputs.actions-ref }}
+          path: .mma-actions
+          persist-credentials: false
+      # Runs the script directly, not through the composite action: a local action path is flagged by poutine
+      # and by zizmor's self-repository rule. The body goes in through the environment, never into the script text.
+      - name: Check the pull request body
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          CODE_EXTENSIONS: ${{ inputs.code-extensions }}
+        run: python3 .mma-actions/pr-body-lint/pr_body_lint.py
