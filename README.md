@@ -14,7 +14,7 @@ Licensed under the MIT License (see `LICENSE`). The tools these actions download
 | [`complexity-ratchet`](complexity-ratchet) | Composite action | Fails functions above a CCN or cognitive limit, for the whole repository or only for new or worsened functions |
 | [`complexity-canary`](complexity-canary) | Composite action | Passes only when the complexity ratchet fails on a planted fixture above its limits, proving the gate can still fail |
 | [`sarif-changed-lines`](sarif-changed-lines) | Composite action | Gates a SARIF report on the lines a pull request changed |
-| [`diff-coverage`](diff-coverage) | Composite action | Fails when changed lines are covered below a floor |
+| [`diff-coverage`](diff-coverage) | Composite action | Fails when changed lines are covered below a floor; runs diff-cover with pipx, else a venv, else pip --user |
 | [`.github/workflows/gate-tamper.yml`](.github/workflows/gate-tamper.yml), [`gate-tamper`](gate-tamper) | Reusable workflow, composite action | Fails a pull request that changes a quality gate or adds a suppression marker, until a person other than the author approves it |
 
 Call the quality workflow on `pull_request`, and also on `push` and `workflow_dispatch` if you want. See [Run on push and manual dispatch](#run-on-push-and-manual-dispatch).
