@@ -14,8 +14,13 @@ the pathspecs still passes. Source files are the files the pull request adds, mo
 --pr-base, or of --base, to HEAD, every path) whose extension is in --extensions, or in the default source list when
 --extensions is '*'. Without --pr-base and --base there is no pull request and no sentinel.
 
+Sync paths: --sync-path names a directory of copied upstream code. The pull request's changed files (the same diff
+as the sentinel) under a sync path are not measured, and the step summary lists them. Unchanged files are never
+skipped. A sync path that covers a workflow, action or threshold file (PROTECTED) is ignored and fails the gate, so
+a sync path cannot hide a gate edit. Skipped files count neither as measured files nor as changed source files.
+
 Usage: lizard_gate.py [--base REF] [--pr-base REF] [--ccn-max N] [--cognitive-max N] [--pathspec GLOB ...]
-                      [--extensions EXT ...]
+                      [--extensions EXT ...] [--sync-path PATHSPEC ...]
 """
 import argparse
 import ast
@@ -42,6 +47,10 @@ def parameter_type(parameter):
 
 
 SOURCES = ('.py', '.js', '.cjs', '.cs', '.java')
+
+# Files that run the gates or hold their thresholds. A sync path may never cover one of them.
+PROTECTED = ('.github/**', '**/action.yml', '**/action.yaml', '.qlty/**', '.vale.ini', '.vale/**',
+             '.poutine.yml', '.poutine.yaml', '**/*.gradle', '**/*.gradle.kts', '**/gradle.properties')
 
 
 def python_names(source):
@@ -107,9 +116,9 @@ def wanted(path, extensions):
     return extensions is None or path.endswith(extensions)
 
 
-def every_function(analyzer, metrics, pathspecs, extensions):
+def every_function(analyzer, metrics, pathspecs, extensions, synced):
     bad, checked, skipped = [], 0, 0
-    for path in git('ls-files', '--', *pathspecs).splitlines():
+    for path in sorted(set(git('ls-files', '--', *pathspecs).splitlines()) - synced):
         if not wanted(path, extensions):
             skipped += 1
             continue
@@ -119,12 +128,14 @@ def every_function(analyzer, metrics, pathspecs, extensions):
     return bad, checked, skipped
 
 
-def changed_functions(analyzer, metrics, pathspecs, base, extensions):
+def changed_functions(analyzer, metrics, pathspecs, base, extensions, synced):
     base = git('merge-base', base, 'HEAD').strip()
     changes = git('diff', '--name-status', '--find-renames', '--diff-filter=AMR', base, 'HEAD', '--', *pathspecs)
     bad, checked, skipped = [], 0, 0
     for status, *paths in (line.split('\t') for line in changes.splitlines()):
         before, path = paths[0], paths[-1]
+        if path in synced:
+            continue
         if not wanted(path, extensions):
             skipped += 1
             continue
@@ -135,18 +146,47 @@ def changed_functions(analyzer, metrics, pathspecs, base, extensions):
     return bad, checked, skipped
 
 
-def changed_sources(base, extensions):
-    """Files the pull request adds, modifies or renames, in every path, whose extension is a source extension."""
+def changed_files(base, *pathspecs):
+    """Files the pull request adds, modifies or renames: merge base of base to HEAD, limited to pathspecs when given."""
     base = git('merge-base', base, 'HEAD').strip()
-    changes = git('diff', '--name-only', '--find-renames', '--diff-filter=AMR', base, 'HEAD')
-    return [path for path in changes.splitlines() if path.endswith(extensions or SOURCES)]
+    changes = git('diff', '--name-only', '--find-renames', '--diff-filter=AMR', base, 'HEAD', '--', *pathspecs)
+    return changes.splitlines()
 
 
-def sentinel(pr_base, pathspecs, extensions):
-    """Message when the pull request changes source files but the pathspecs and extensions match no tracked file, else empty."""
-    if not pr_base or any(wanted(path, extensions) for path in git('ls-files', '--', *pathspecs).splitlines()):
+def sync_paths(specs, pr_base):
+    """Return (changed files under the usable sync paths, error lines). An entry that covers a PROTECTED file, or that
+    uses exclude magic, is ignored and gives an error."""
+    protected = set(git('ls-files', '--', *(f':(glob){glob}' for glob in PROTECTED)).splitlines())
+    usable, errors = [], []
+    for spec in specs:
+        covered = sorted(protected & set(git('ls-files', '--', spec).splitlines()))
+        if covered or spec.startswith((':!', ':^')) or re.match(r':\([^)]*exclude', spec):
+            errors.append(f"::error::sync-paths entry '{spec}' is ignored: it covers a workflow, action or threshold file "
+                          f"({covered[0] if covered else 'exclude magic'}). Name only directories of synced code.")
+        else:
+            usable.append(spec)
+    return (changed_files(pr_base, *usable) if usable and pr_base else []), errors
+
+
+def summarize(specs, synced, errors):
+    """Print the sync-paths result and append it to the step summary. No sync paths prints nothing."""
+    if not specs:
+        return
+    lines = [f'lizard gate: skipped {len(synced)} changed file(s) under sync-paths', *(f'- {p}' for p in synced)]
+    lines = [*errors, *(lines if synced else ['lizard gate: sync-paths: no files skipped'])]
+    print('\n'.join(lines))
+    if os.environ.get('GITHUB_STEP_SUMMARY'):
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as out:
+            out.write('### Complexity gate: sync-paths\n\n' + '\n'.join(line.removeprefix('::error::') for line in lines) + '\n')
+
+
+def sentinel(pr_base, pathspecs, extensions, synced):
+    """Message when the pull request changes source files outside the sync paths but the pathspecs and extensions
+    match no tracked file outside them, else empty."""
+    tracked = set(git('ls-files', '--', *pathspecs).splitlines()) - synced
+    if not pr_base or any(wanted(path, extensions) for path in tracked):
         return ''
-    sources = changed_sources(pr_base, extensions)
+    sources = [path for path in changed_files(pr_base) if path.endswith(extensions or SOURCES) and path not in synced]
     if not sources:
         return ''
     return (f'lizard gate: the pull request changes {len(sources)} source file(s) with extensions '
@@ -162,16 +202,21 @@ def main(argv):
     parser.add_argument('--cognitive-max', type=int, default=15)
     parser.add_argument('--pathspec', action='append', default=[], help='git pathspec; repeatable. Default *.java')
     parser.add_argument('--extensions', nargs='+', default=list(SOURCES), help="File extensions to check, or '*' for every matched file. Default: %(default)s")
+    parser.add_argument('--sync-path', action='append', default=[], help='git pathspec of synced upstream code; repeatable')
     args = parser.parse_args(argv)
     extensions = None if '*' in args.extensions else tuple(args.extensions)
     pathspecs = args.pathspec or ['*.java']
     metrics = (('CCN', args.ccn_max), ('cognitive', args.cognitive_max))
     analyzer = lizard.FileAnalyzer(lizard.get_extensions(['cognitive']))
+    pr_base = args.pr_base or args.base
+    synced, errors = sync_paths(args.sync_path, pr_base) if args.sync_path else ([], [])
+    summarize(args.sync_path, synced, errors)
+    synced = set(synced)
     if args.base:
-        bad, checked, skipped = changed_functions(analyzer, metrics, pathspecs, args.base, extensions)
+        bad, checked, skipped = changed_functions(analyzer, metrics, pathspecs, args.base, extensions, synced)
     else:
-        bad, checked, skipped = every_function(analyzer, metrics, pathspecs, extensions)
-    return report(bad, sentinel(args.pr_base or args.base, pathspecs, extensions), checked, skipped)
+        bad, checked, skipped = every_function(analyzer, metrics, pathspecs, extensions, synced)
+    return report(bad, sentinel(pr_base, pathspecs, extensions, synced), checked, skipped) or int(bool(errors))
 
 
 def report(bad, empty, checked, skipped):
