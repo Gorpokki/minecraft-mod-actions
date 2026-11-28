@@ -72,4 +72,5 @@ jobs:
           path: .mma-actions
           persist-credentials: false
       - name: Pass only when the complexity gate fails on a planted fixture
-        uses: ./.mma-actions/complexity-canary
+        # Mirrors the caller layout: the canary's own steps use ./.mma-actions/complexity-ratchet.
+        uses: ./.mma-actions/complexity-canary # zizmor: ignore[self-repository]

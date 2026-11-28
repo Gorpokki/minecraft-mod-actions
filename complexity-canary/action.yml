@@ -27,7 +27,8 @@ runs:
         COGNITIVE_MAX: ${{ inputs.cognitive-max }}
         PATHSPEC: ${{ inputs.pathspec }}
         EXTENSIONS: ${{ inputs.extensions }}
-      run: |
+      # GIT_DIR and GIT_WORK_TREE name a directory this step just made with mktemp; no input reaches GITHUB_ENV.
+      run: | # zizmor: ignore[github-env]
         repo=$(mktemp -d "$RUNNER_TEMP/complexity-canary.XXXXXX")
         cd "$repo"
         python3 "$GITHUB_ACTION_PATH/canary.py" plant --ccn-max "$CCN_MAX" --cognitive-max "$COGNITIVE_MAX" \
@@ -37,7 +38,8 @@ runs:
     - name: Run the complexity gate on every function
       id: every
       continue-on-error: true
-      uses: ./.mma-actions/complexity-ratchet
+      # Callers check this repository out at .mma-actions; "$/" would point at the caller's repository.
+      uses: ./.mma-actions/complexity-ratchet # zizmor: ignore[self-repository]
       with:
         ccn-max: ${{ inputs.ccn-max }}
         cognitive-max: ${{ inputs.cognitive-max }}
@@ -46,7 +48,8 @@ runs:
     - name: Run the complexity gate on the changed functions
       id: changed
       continue-on-error: true
-      uses: ./.mma-actions/complexity-ratchet
+      # Callers check this repository out at .mma-actions; "$/" would point at the caller's repository.
+      uses: ./.mma-actions/complexity-ratchet # zizmor: ignore[self-repository]
       with:
         ccn-max: ${{ inputs.ccn-max }}
         cognitive-max: ${{ inputs.cognitive-max }}
