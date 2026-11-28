@@ -15,6 +15,7 @@ Licensed under the MIT License (see `LICENSE`). The tools these actions download
 | [`complexity-canary`](complexity-canary) | Composite action | Passes only when the complexity ratchet fails on a planted fixture above its limits, proving the gate can still fail |
 | [`sarif-changed-lines`](sarif-changed-lines) | Composite action | Gates a SARIF report on the lines a pull request changed |
 | [`diff-coverage`](diff-coverage) | Composite action | Fails when changed lines are covered below a floor |
+| [`.github/workflows/gate-tamper.yml`](.github/workflows/gate-tamper.yml), [`gate-tamper`](gate-tamper) | Reusable workflow, composite action | Fails a pull request that changes a quality gate or adds a suppression marker, until a person other than the author approves it |
 
 The quality workflow is meant for pull requests. Every check compares against the pull request's base branch, so call it from a workflow whose only trigger is `pull_request`. Do not run quality checks on push to your default branch.
 
@@ -83,6 +84,31 @@ Set `java: false` when the repository has no Gradle build, and `prose: false` wh
 ### Prove the gate can still fail
 
 Set `canary: true` to add the canary job. It runs in the `code` job's container and calls the [complexity-canary](complexity-canary) action at `actions-ref` with your `ccn-max`, `cognitive-max`, `pathspec` and `extensions`. The action plants a function above both limits in a new git repository under `RUNNER_TEMP`, at a path your pathspecs and extensions select. It runs the complexity-ratchet action on it twice, on every function and on the changed functions, and passes only when both runs fail with a CCN and a cognitive finding. A gate that passes, crashes, or drops a metric fails the job. So does a configuration where no fixture can be placed. The fixture never enters any workspace, so nothing else scores it, and files an earlier job left on a reused self-hosted runner do not affect the canary. The default is `false`, so a caller that does not set it runs as before. This repository's own CI runs the same action with the default limits on every pull request.
+
+### Require human review for gate changes
+
+A pull request can weaken the checks it is checked by: edit a workflow or a threshold, or add a suppression comment. The gate tamper workflow fails such a pull request until a repository owner, member or collaborator other than its author approves its head commit. Only the pull request author is excluded, not a person who pushed a commit to it, so also turn on the branch ruleset option "Require approval of the most recent reviewable push". It is a separate workflow because it runs on `pull_request_target`, so the base branch's copy of the caller workflow runs, not the pull request's copy. It reads the pull request through the API and never checks out its code. See [`gate-tamper`](gate-tamper) for the files, threshold keys and markers it watches, and for what the check does not see.
+
+```yaml
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+permissions: {}
+jobs:
+  tamper:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: Gorpokki/minecraft-mod-actions/.github/workflows/gate-tamper.yml@<40-char-sha> # vX.Y.Z
+    with:
+      actions-ref: <the same 40-char-sha>
+```
+
+Make `tamper / Require human review for gate changes` a required status check. After the approving review, re-run the failed job.
+
+A passing check of that name is not proof on its own. A pull request can add a new workflow file with a job that reports the same check name from the same GitHub Actions app. Your merge tool must verify which workflow run produced the required check. A ruleset "required workflow" can enforce this on the server, but only on GitHub Enterprise Cloud.
+
+zizmor, which `quality.yml` runs on your workflows, reports the `pull_request_target` trigger as `dangerous-triggers`. Add a reasoned ignore for that one caller file to your `.github/zizmor.yml`, as shown in [`gate-tamper`](gate-tamper#caller-wiring). The trigger is safe here because the job reads the pull request only through the API and never checks out its code.
 
 ### Pin by full commit SHA
 

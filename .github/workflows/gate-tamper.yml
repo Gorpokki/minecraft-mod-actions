@@ -1,0 +1,82 @@
+name: Gate tamper check
+
+# Reusable check for pull requests. It fails when a pull request changes a quality gate: a workflow, a tool config,
+# a threshold or baseline file, a PIT or JaCoCo threshold in a Gradle build file, or an added inline suppression
+# marker. It passes again only after an owner, member or collaborator other than the author approves the pull
+# request's head commit. A later push needs a new approval. Only the pull request author is excluded, not a person who
+# pushed a commit to it, so also turn on the branch ruleset option "Require approval of the most recent reviewable
+# push".
+#
+# Call it from a workflow that runs on pull_request_target. For that event GitHub runs the workflow file from the
+# base branch, so an edit to the caller workflow in the pull request does not change this run. The script fails on
+# any other event. The job never checks out or runs pull request code: it reads the file list, patches and reviews
+# from the REST API.
+#
+# A passing check of this name is not proof on its own. A pull request can add a new workflow file with a job that
+# reports the same check name from the same GitHub Actions app. The repository's merge tool, outside this repository,
+# must verify which workflow run produced the required check. A server-side ruleset "required workflow" can enforce
+# it instead, but only on GitHub Enterprise Cloud.
+#
+# The job is named "Require human review for gate changes". Its check run is "<caller job name> / Require human
+# review for gate changes"; with the caller job below it is "tamper / Require human review for gate changes".
+# After an approving review, re-run the failed job.
+#
+# zizmor's dangerous-triggers audit reports the caller's pull_request_target trigger. Ignore it for that one file in
+# the caller's .github/zizmor.yml, with the reason: the job reads the pull request only through the API and never
+# checks out its code. See the README.
+#
+#   on:
+#     pull_request_target:
+#       types: [opened, synchronize, reopened]
+#   permissions: {}
+#   jobs:
+#     tamper:
+#       permissions:
+#         contents: read
+#         pull-requests: read
+#       uses: Gorpokki/minecraft-mod-actions/.github/workflows/gate-tamper.yml@<40-char-sha> # vX.Y.Z
+#       with:
+#         actions-ref: <the same 40-char-sha>
+
+on:
+  workflow_call:
+    inputs:
+      actions-ref:
+        description: Commit SHA of this repository, the same one the caller pins this workflow to. Its composite actions are checked out at this ref.
+        type: string
+        required: true
+      runs-on:
+        description: Runner label for the job, one label.
+        type: string
+        default: ubuntu-24.04
+      paths:
+        description: Gate files, one per line. A directory ends in /, a glob uses *. Empty uses the defaults listed in the README.
+        type: string
+        default: ''
+      threshold-keys:
+        description: Extra threshold keys to watch in Gradle build files, one per line. They add to the defaults listed in the README.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  tamper:
+    name: Require human review for gate changes
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 10
+    steps:
+      - name: Check out the composite actions
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: Gorpokki/minecraft-mod-actions
+          ref: ${{ inputs.actions-ref }}
+          path: .mma-actions
+          persist-credentials: false
+      - name: Fail gate changes without a human approval
+        uses: ./.mma-actions/gate-tamper
+        with:
+          paths: ${{ inputs.paths }}
+          threshold-keys: ${{ inputs.threshold-keys }}
