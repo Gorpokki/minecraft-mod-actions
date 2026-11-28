@@ -19,6 +19,9 @@ inputs:
   pr-base:
     description: Base ref of the pull request, such as origin/main. The gate fails when the pull request changes a source file but pathspec and extensions match no tracked file. Empty uses base, and no base turns this check off.
     default: ''
+  sync-paths:
+    description: git pathspecs of synced upstream code, one per line. Files the pull request changes under them are not measured, and the step summary lists them. An entry that covers a workflow, action or threshold file is ignored and fails the step. Empty skips nothing.
+    default: ''
   lizard-version:
     description: Version of the lizard package to install with pip.
     default: '1.24.1'
@@ -44,6 +47,7 @@ runs:
         BASE: ${{ inputs.base }}
         PR_BASE: ${{ inputs.pr-base }}
         EXTENSIONS: ${{ inputs.extensions }}
+        SYNC_PATHS: ${{ inputs.sync-paths }}
       run: |
         args=(--ccn-max "$CCN_MAX" --cognitive-max "$COGNITIVE_MAX")
         [ -z "$BASE" ] || args+=(--base "$BASE")
@@ -51,6 +55,9 @@ runs:
         while IFS= read -r spec; do
           [ -z "$spec" ] || args+=(--pathspec "$spec")
         done <<< "$PATHSPEC"
+        while IFS= read -r spec; do
+          [ -z "$spec" ] || args+=(--sync-path "$spec")
+        done <<< "$SYNC_PATHS"
         read -r -a exts <<< "$EXTENSIONS"
         [ ${#exts[@]} -eq 0 ] || args+=(--extensions "${exts[@]}")
         python3 "$GITHUB_ACTION_PATH/lizard_gate.py" "${args[@]}"

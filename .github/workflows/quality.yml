@@ -15,6 +15,11 @@ name: Quality checks
 # to run every job there; a job started with `uses:` cannot choose its own runner, so this input is the only way.
 # The code and canary jobs run in a container, so that runner needs Docker.
 #
+# sync-paths lists directories of code copied from upstream, one git pathspec per line. On a pull request, the
+# complexity ratchet does not measure the changed files under them and lists those files in the job summary. No input
+# turns a gate off: every other step still checks every file, and an entry that covers a workflow, action or
+# threshold file is ignored and fails the code job. The default is empty, which skips nothing.
+#
 # The caller repository carries the configs these jobs read: .qlty/qlty.toml and .qlty/configs/ (Qlty plugins,
 # including PMD rules), .vale.ini (prose), and the Gradle tasks named by the inputs. Qlty CLI is licensed under
 # Business Source License 1.1, see the README.
@@ -50,6 +55,10 @@ on:
         description: Run the canary job, which passes only when the complexity gate, with this call's ccn-max, cognitive-max, pathspec and extensions, fails on a planted fixture.
         type: boolean
         default: false
+      sync-paths:
+        description: git pathspecs of code synced from upstream, one per line. Only the complexity ratchet skips the files a pull request changes under them, and the job summary lists them. Empty skips nothing.
+        type: string
+        default: ''
       changed-lines-only:
         description: Gate only the lines a pull request changes.
         type: boolean
@@ -203,6 +212,7 @@ jobs:
           extensions: ${{ inputs.extensions }}
           base: ${{ inputs.changed-lines-only && env.BASE || '' }}
           pr-base: ${{ github.base_ref && env.BASE || '' }}
+          sync-paths: ${{ inputs.sync-paths }}
 
   workflows:
     name: Scan workflow files

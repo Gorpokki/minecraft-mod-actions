@@ -45,6 +45,24 @@ Your repository supplies the configs the jobs read: `.qlty/qlty.toml` and `.qlty
 
 Set `changed-lines-only: true` to gate only changed lines, for example on a pull request that merges upstream code. Vale prose checks every Markdown file in both modes.
 
+### Pull requests that sync upstream code
+
+Set `sync-paths` to the directories that hold code copied from upstream, one git pathspec per line:
+
+```yaml
+    with:
+      actions-ref: <the same 40-char-sha>
+      sync-paths: |
+        upstream/
+```
+
+- The workflow reads the pull request diff itself. Only the complexity ratchet skips a file, and only when the pull request changes that file and the file is under a sync path. Unchanged files and every other changed file are still measured.
+- Qlty, poutine, zizmor, the java job, the prose job and the canary still check every file. No input turns a gate off.
+- The code job's summary lists each skipped file and the count, or says `no files skipped`.
+- Sentinel rule: skipped files count neither as measured files nor as changed source files. The sentinel fails when the pull request changes a source file outside the sync paths, and `pathspec` and `extensions` match no tracked file outside the sync paths. A pull request that changes only synced files passes the sentinel.
+- Tamper rule: an entry that covers a workflow, action or threshold file is ignored, and the code job fails with an error that names the file. These files are `.github/**`, `action.yml` and `action.yaml` in any folder, `.qlty/**`, `.vale.ini`, `.vale/**`, `.poutine.yml`, `.poutine.yaml`, and `*.gradle`, `*.gradle.kts` and `gradle.properties` in any folder. An entry with exclude magic (`:!`, `:^`, `:(exclude)`) is also ignored and fails, because it would cover every other file.
+- The default is empty, which skips nothing.
+
 ### Run on your own runner, or skip a job
 
 A job that starts with `uses:` cannot choose its runner, so the workflow takes it as an input. `runs-on` is one runner label and defaults to `ubuntu-24.04`, so a caller that does not set it runs as before. Pass the label of a self-hosted runner to run every job there. The `code` job, and the canary job when enabled, run in a container, so that runner needs Docker.

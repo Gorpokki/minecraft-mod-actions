@@ -4,6 +4,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 
 import lizard_gate
 
@@ -256,6 +257,102 @@ class SentinelTest(RepoTest):
         code, out = self.run_gate('--base', 'HEAD~1', '--pathspec', '.')
         self.assertEqual(0, code, out)
         self.assertIn('measured 1 file(s)', out)
+
+
+COMPLEX = java(overload_ifs=11)
+WORKFLOW = 'on: pull_request\n'
+
+
+class SyncPathTest(RepoTest):
+    """A pull request that changes upstream copies under a sync path, alone or with other files."""
+
+    def setUp(self):
+        super().setUp()
+        summary = tempfile.NamedTemporaryFile(delete=False)
+        summary.close()
+        self.addCleanup(os.unlink, summary.name)
+        self.summary = summary.name
+        env = unittest.mock.patch.dict(os.environ, {'GITHUB_STEP_SUMMARY': summary.name})
+        env.start()
+        self.addCleanup(env.stop)
+        self.commit(**{'.github/workflows/quality.yml': WORKFLOW, 'notes.md': 'x\n'})
+
+    def run_gate(self, *args):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = lizard_gate.main(['--pathspec', '*.java', *args])
+        with open(self.summary, encoding='utf-8') as f:
+            return code, out.getvalue(), f.read()
+
+    def test_change_only_under_sync_path_skips_and_lists_the_files(self):
+        self.commit(**{'upstream/A.java': COMPLEX, 'upstream/B.java': COMPLEX})
+        code, out, summary = self.run_gate('--base', 'HEAD~1', '--sync-path', 'upstream')
+        self.assertEqual(0, code, out)
+        self.assertIn('measured 0 file(s)', out)
+        for text in (out, summary):
+            self.assertIn('skipped 2 changed file(s) under sync-paths', text)
+            self.assertIn('- upstream/A.java\n- upstream/B.java', text)
+
+    def test_every_function_mode_skips_changed_synced_files_without_tripping_the_sentinel(self):
+        self.commit(**{'upstream/A.java': COMPLEX})
+        code, out, _ = self.run_gate('--pr-base', 'HEAD~1', '--sync-path', 'upstream/')
+        self.assertEqual(0, code, out)
+        self.assertNotIn('source file(s)', out)
+
+    def test_unchanged_file_under_sync_path_is_still_measured(self):
+        self.commit(**{'upstream/A.java': COMPLEX})
+        self.commit(**{'upstream/B.java': 'class B {}\n'})
+        code, out, _ = self.run_gate('--pr-base', 'HEAD~1', '--sync-path', 'upstream')
+        self.assertEqual(1, code, out)
+        self.assertIn('upstream/A.java:2: A::f(int) CCN 0 -> 12', out)
+        self.assertIn('- upstream/B.java', out)
+
+    def test_file_outside_sync_path_is_still_gated(self):
+        self.commit(**{'upstream/A.java': COMPLEX, 'src/C.java': COMPLEX})
+        code, out, summary = self.run_gate('--base', 'HEAD~1', '--sync-path', 'upstream')
+        self.assertEqual(1, code, out)
+        self.assertIn('src/C.java:2: A::f(int) CCN 0 -> 12', out)
+        self.assertNotIn('upstream/A.java:', out)
+        self.assertIn('skipped 1 changed file(s) under sync-paths\n- upstream/A.java', summary)
+
+    def test_sentinel_counts_only_files_outside_sync_paths(self):
+        self.commit(**{'upstream/A.java': 'class A {}\n', 'tools/b.py': 'x = 1\n'})
+        code, out, _ = self.run_gate('--base', 'HEAD~1', '--sync-path', 'upstream', '--extensions', '.java', '.py')
+        self.assertEqual(1, code, out)
+        self.assertIn('changes 1 source file(s)', out)
+        self.assertIn('tools/b.py', out)
+
+    def test_empty_sync_paths_changes_nothing(self):
+        self.commit(**{'upstream/A.java': COMPLEX, 'src/C.java': COMPLEX})
+        code, out, summary = self.run_gate('--base', 'HEAD~1')
+        self.assertEqual(1, code, out)
+        self.assertIn('upstream/A.java:2: A::f(int) CCN 0 -> 12', out)
+        self.assertIn('src/C.java:2: A::f(int) CCN 0 -> 12', out)
+        self.assertNotIn('sync-paths', out)
+        self.assertEqual('', summary)
+
+    def test_sync_path_that_matches_no_change_says_no_files_skipped(self):
+        self.commit(**{'src/C.java': 'class C {}\n'})
+        code, out, summary = self.run_gate('--base', 'HEAD~1', '--sync-path', 'upstream')
+        self.assertEqual(0, code, out)
+        self.assertIn('no files skipped', out)
+        self.assertIn('no files skipped', summary)
+
+    def test_sync_path_covering_a_protected_file_is_ignored_and_fails(self):
+        for i, spec in enumerate(('.', '.github', '*.yml', ':!src', ':(exclude)src')):
+            with self.subTest(spec=spec):
+                self.commit(**{'.github/workflows/quality.yml': WORKFLOW + f'# {spec}\n', f'src/C{i}.java': COMPLEX})
+                code, out, summary = self.run_gate('--base', 'HEAD~1', '--sync-path', spec)
+                self.assertEqual(1, code, out)
+                self.assertIn(f"::error::sync-paths entry '{spec}' is ignored", out)
+                self.assertIn(f'src/C{i}.java:2: A::f(int)', out)
+                self.assertIn(f"sync-paths entry '{spec}' is ignored", summary)
+
+    def test_protected_build_file_under_sync_path_rejects_the_entry(self):
+        self.commit(**{'upstream/build.gradle': 'x\n', 'upstream/A.java': COMPLEX})
+        code, out, _ = self.run_gate('--base', 'HEAD~1', '--sync-path', 'upstream')
+        self.assertEqual(1, code, out)
+        self.assertIn('(upstream/build.gradle)', out)
+        self.assertIn('upstream/A.java:2: A::f(int) CCN 0 -> 12', out)
 
 
 def nested_builders(server_ifs, client_ifs):
