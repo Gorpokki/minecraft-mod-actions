@@ -22,9 +22,9 @@ The check reads the pull request's file list and per-file patches from the REST 
 
 poutine has no inline marker. Its skips live in `.poutine.yml`, which the default `paths` cover.
 
-## What the Gradle threshold check does not see
+## What the check does not see
 
-It reads only changed lines that contain one of the keys, in `build.gradle`, `build.gradle.kts`, `gradle.properties` and files under the top-level `gradle/`. It does not see:
+The Gradle threshold check reads only changed lines that contain one of the keys, in `build.gradle`, `build.gradle.kts`, `gradle.properties` and files under the top-level `gradle/`. It does not see:
 
 - a value defined elsewhere and referenced by name, such as `minimum = coverageMin` where the pull request changes only `val coverageMin = 0.5` or `jacoco.min=0.5`,
 - a disabled task, such as `tasks.jacocoTestCoverageVerification { enabled = false }`,
@@ -32,6 +32,8 @@ It reads only changed lines that contain one of the keys, in `build.gradle`, `bu
 - convention plugins in `buildSrc/` or `build-logic/`, and scripts applied with `apply from:` outside `gradle/`.
 
 A caller covers more through the existing inputs: add those files or directories to `paths`, so any change to them needs review, and add its own property names to `threshold-keys`.
+
+The Vale styles directory, the `StylesPath` that `.vale.ini` names (for example `.github/styles/` or `.vale/`), is not a default path either. Its style rules and vocabulary accept lists (`<StylesPath>/config/vocabularies/*/accept.txt`) can silence Vale without a change to `.vale.ini`. Add your `StylesPath` directory to `paths`.
 
 ## Human-review signal
 
