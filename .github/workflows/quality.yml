@@ -5,6 +5,7 @@ name: Quality checks
 #
 # By default every check fails on any finding in the whole repository. Set changed-lines-only to gate only the
 # lines a pull request changes, for example on a pull request that merges code from upstream. Vale prose always checks every Markdown file.
+# In that mode zizmor and poutine still scan every workflow file, and fail only on findings that overlap a changed line.
 # skip-overridden-rules lists the Qlty rules that are ignored on @Override methods (default qlty:function-parameters).
 #
 # Jobs: code (Qlty lint and smells, complexity ratchet, poutine), workflows (zizmor), java (tests, coverage,
@@ -179,9 +180,15 @@ jobs:
           else
             qlty smells --all --sarif --quiet --no-snippets > "$RUNNER_TEMP/smells.sarif"
           fi
+      # In changed-lines mode poutine writes SARIF and exits 0. The poutine gate below decides what fails.
       - name: Check workflows for supply-chain risks
         if: ${{ !cancelled() }}
-        run: poutine analyze_local . --quiet --fail-on-violation
+        run: |
+          if [ "$CHANGED_LINES_ONLY" = true ]; then
+            poutine analyze_local . --quiet --format sarif > "$RUNNER_TEMP/poutine.sarif"
+          else
+            poutine analyze_local . --quiet --fail-on-violation
+          fi
       # Checked out after the scans above, so Qlty and poutine never see these files.
       - name: Check out the composite actions
         if: ${{ !cancelled() }}
@@ -198,6 +205,12 @@ jobs:
           sarif-file: ${{ runner.temp }}/smells.sarif
           base: ${{ inputs.changed-lines-only && env.BASE || '' }}
           skip-overridden-rules: ${{ inputs.skip-overridden-rules }}
+      - name: Fail on poutine findings on changed lines
+        if: ${{ !cancelled() && inputs.changed-lines-only }}
+        uses: ./.mma-actions/sarif-changed-lines
+        with:
+          sarif-file: ${{ runner.temp }}/poutine.sarif
+          base: ${{ env.BASE }}
       # Lizard misreads some record declarations and then skips a file's functions.
       # Add complexity rules to the PMD config as a backup.
       # pr-base turns on the sentinel in both modes: the step fails when the pull request changes a source file
@@ -221,8 +234,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Scan whole workflow files with zizmor
+        if: ${{ !inputs.changed-lines-only }}
         uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
         with:
           inputs: .github/workflows
@@ -230,6 +245,34 @@ jobs:
           online-audits: 'false'
           advanced-security: 'false'
           annotations: 'true'
+      - name: Install zizmor 1.30.1
+        if: ${{ inputs.changed-lines-only }}
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLo zizmor.tar.gz https://github.com/zizmorcore/zizmor/releases/download/v1.30.1/zizmor-x86_64-unknown-linux-gnu.tar.gz
+          echo 'e65324f4430c2717591937edcec90ccbefaf14c174f8ec9415e03ca875b46e1a  zizmor.tar.gz' | sha256sum -c
+          mkdir -p bin
+          tar -xzf zizmor.tar.gz -C bin zizmor
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # The same zizmor options as the step above, with SARIF output. zizmor exits 0 on findings in SARIF format.
+      - name: Collect zizmor findings
+        if: ${{ inputs.changed-lines-only }}
+        run: zizmor --persona=regular --collect=default --no-online-audits --color=never --format=sarif -- .github/workflows > "$RUNNER_TEMP/zizmor.sarif"
+      # Checked out after the scan, so zizmor never sees these files.
+      - name: Check out the composite actions
+        if: ${{ inputs.changed-lines-only }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: Gorpokki/minecraft-mod-actions
+          ref: ${{ inputs.actions-ref }}
+          path: .mma-actions
+          persist-credentials: false
+      - name: Fail on zizmor findings on changed lines
+        if: ${{ inputs.changed-lines-only }}
+        uses: ./.mma-actions/sarif-changed-lines
+        with:
+          sarif-file: ${{ runner.temp }}/zizmor.sarif
+          base: ${{ env.BASE }}
 
   java:
     name: Check test coverage and mutation score
