@@ -12,6 +12,7 @@ Licensed under the MIT License (see `LICENSE`). The tools these actions download
 | [`.github/workflows/pr-body-lint.yml`](.github/workflows/pr-body-lint.yml) | Reusable workflow | Fails a pull request whose body lacks the standard headings, the Change sketch, before and after evidence, or a `Code quality:` line with numbers when code changed. Check run name: `<caller job name> / Check PR body`, for example `pr-body / Check PR body` |
 | [`server-boot`](server-boot) | Composite action | Boots a headless server from a built jar, waits for the ready line, stops it, checks the log, and always kills leftover processes |
 | [`complexity-ratchet`](complexity-ratchet) | Composite action | Fails functions above a CCN or cognitive limit, for the whole repository or only for new or worsened functions |
+| [`complexity-canary`](complexity-canary) | Composite action | Passes only when the complexity ratchet fails on a planted fixture above its limits, proving the gate can still fail |
 | [`sarif-changed-lines`](sarif-changed-lines) | Composite action | Gates a SARIF report on the lines a pull request changed |
 | [`diff-coverage`](diff-coverage) | Composite action | Fails when changed lines are covered below a floor |
 
@@ -46,7 +47,7 @@ Set `changed-lines-only: true` to gate only changed lines, for example on a pull
 
 ### Run on your own runner, or skip a job
 
-A job that starts with `uses:` cannot choose its runner, so the workflow takes it as an input. `runs-on` is one runner label and defaults to `ubuntu-24.04`, so a caller that does not set it runs as before. Pass the label of a self-hosted runner to run every job there. The `code` job runs in a container, so that runner needs Docker.
+A job that starts with `uses:` cannot choose its runner, so the workflow takes it as an input. `runs-on` is one runner label and defaults to `ubuntu-24.04`, so a caller that does not set it runs as before. Pass the label of a self-hosted runner to run every job there. The `code` job, and the canary job when enabled, run in a container, so that runner needs Docker.
 
 Set `java: false` when the repository has no Gradle build, and `prose: false` when it has no `.vale.ini`. Both default to `true`. A skipped job shows as skipped in the run.
 
@@ -58,6 +59,10 @@ Set `java: false` when the repository has no Gradle build, and `prose: false` wh
       java: false
       prose: false
 ```
+
+### Prove the gate can still fail
+
+Set `canary: true` to add the canary job. It runs in the `code` job's container and calls the [complexity-canary](complexity-canary) action at `actions-ref` with your `ccn-max`, `cognitive-max`, `pathspec` and `extensions`. The action plants a function above both limits in a new git repository under `RUNNER_TEMP`, at a path your pathspecs and extensions select. It runs the complexity-ratchet action on it twice, on every function and on the changed functions, and passes only when both runs fail with a CCN and a cognitive finding. A gate that passes, crashes, or drops a metric fails the job. So does a configuration where no fixture can be placed. The fixture never enters any workspace, so nothing else scores it, and files an earlier job left on a reused self-hosted runner do not affect the canary. The default is `false`, so a caller that does not set it runs as before. This repository's own CI runs the same action with the default limits on every pull request.
 
 ### Pin by full commit SHA
 

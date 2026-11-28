@@ -51,10 +51,26 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Install lizard 1.24.1
-        run: python3 -m pip install lizard==1.24.1
+      - name: Install lizard 1.24.1 and PyYAML 6.0.2
+        run: python3 -m pip install lizard==1.24.1 pyyaml==6.0.2
       - name: Run unit tests
         run: |
           python3 -m unittest discover -s complexity-ratchet
           python3 -m unittest discover -s sarif-changed-lines
           python3 -m unittest discover -s pr-body-lint
+          python3 -m unittest discover -s complexity-canary
+
+  canary:
+    name: Prove the complexity gate can fail
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container:
+      image: python:3.11.17-trixie@sha256:50cfccc707e8721201ee018bfd7f6a85d8eacf49c4f9f75833a2aba09a10411f
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: .mma-actions
+          persist-credentials: false
+      - name: Pass only when the complexity gate fails on a planted fixture
+        # Mirrors the caller layout: the canary's own steps use ./.mma-actions/complexity-ratchet.
+        uses: ./.mma-actions/complexity-canary # zizmor: ignore[self-repository]

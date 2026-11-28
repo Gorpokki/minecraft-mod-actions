@@ -1,0 +1,69 @@
+name: Complexity canary
+description: Pass only when the complexity ratchet fails on a planted fixture above the given limits. Proves the gate, with this configuration, can still fail.
+# Check this repository out at .mma-actions in the workspace. The canary plants its fixture in a new git repository under
+# RUNNER_TEMP and points the rest of the job at it with GIT_DIR and GIT_WORK_TREE, so whatever else the workspace holds
+# is never scored or changed. Run it as the last step of its own job.
+inputs:
+  ccn-max:
+    description: Maximum cyclomatic complexity, as given to the complexity ratchet.
+    default: '10'
+  cognitive-max:
+    description: Maximum cognitive complexity, as given to the complexity ratchet.
+    default: '15'
+  pathspec:
+    description: git pathspecs of the files the complexity ratchet checks, one per line. The fixture is planted at a path they select.
+    default: '*.java'
+  extensions:
+    description: File extensions the complexity ratchet checks, separated by spaces, or *. The fixture uses one of them.
+    default: '.py .js .cjs .cs .java'
+runs:
+  using: composite
+  steps:
+    - name: Plant the fixture in a new repository under RUNNER_TEMP
+      id: plant
+      shell: bash
+      env:
+        CCN_MAX: ${{ inputs.ccn-max }}
+        COGNITIVE_MAX: ${{ inputs.cognitive-max }}
+        PATHSPEC: ${{ inputs.pathspec }}
+        EXTENSIONS: ${{ inputs.extensions }}
+      # GIT_DIR and GIT_WORK_TREE name a directory this step just made with mktemp; no input reaches GITHUB_ENV.
+      run: | # zizmor: ignore[github-env]
+        repo=$(mktemp -d "$RUNNER_TEMP/complexity-canary.XXXXXX")
+        cd "$repo"
+        python3 "$GITHUB_ACTION_PATH/canary.py" plant --ccn-max "$CCN_MAX" --cognitive-max "$COGNITIVE_MAX" \
+          --pathspec "$PATHSPEC" --extensions "$EXTENSIONS"
+        echo "GIT_DIR=$repo/.git" >> "$GITHUB_ENV"
+        echo "GIT_WORK_TREE=$repo" >> "$GITHUB_ENV"
+    - name: Run the complexity gate on every function
+      id: every
+      continue-on-error: true
+      # Callers check this repository out at .mma-actions; "$/" would point at the caller's repository.
+      uses: ./.mma-actions/complexity-ratchet # zizmor: ignore[self-repository]
+      with:
+        ccn-max: ${{ inputs.ccn-max }}
+        cognitive-max: ${{ inputs.cognitive-max }}
+        pathspec: ${{ inputs.pathspec }}
+        extensions: ${{ inputs.extensions }}
+    - name: Run the complexity gate on the changed functions
+      id: changed
+      continue-on-error: true
+      # Callers check this repository out at .mma-actions; "$/" would point at the caller's repository.
+      uses: ./.mma-actions/complexity-ratchet # zizmor: ignore[self-repository]
+      with:
+        ccn-max: ${{ inputs.ccn-max }}
+        cognitive-max: ${{ inputs.cognitive-max }}
+        pathspec: ${{ inputs.pathspec }}
+        extensions: ${{ inputs.extensions }}
+        base: ${{ steps.plant.outputs.root }}
+    - name: Pass only when both gate runs failed on the fixture
+      shell: bash
+      env:
+        EVERY_OUTCOME: ${{ steps.every.outcome }}
+        EVERY_FINDINGS: ${{ steps.every.outputs.findings }}
+        CHANGED_OUTCOME: ${{ steps.changed.outcome }}
+        CHANGED_FINDINGS: ${{ steps.changed.outputs.findings }}
+      run: >-
+        python3 "$GITHUB_ACTION_PATH/canary.py" check
+        --run 'every function' "$EVERY_OUTCOME" "$EVERY_FINDINGS"
+        --run 'changed functions' "$CHANGED_OUTCOME" "$CHANGED_FINDINGS"

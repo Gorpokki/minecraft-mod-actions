@@ -9,9 +9,11 @@ name: Quality checks
 #
 # Jobs: code (Qlty lint and smells, complexity ratchet, poutine), workflows (zizmor), java (tests, coverage,
 # mutation score) and prose (Vale). Set java or prose to false to skip a job in a repository that has no Gradle
-# build or no .vale.ini. Set runs-on to the label of a self-hosted runner to run every job there; a job started
-# with `uses:` cannot choose its own runner, so this input is the only way. The code job runs in a container, so
-# that runner needs Docker.
+# build or no .vale.ini. Set canary to true to add the canary job: it plants a fixture above ccn-max and
+# cognitive-max where pathspec and extensions select it, and passes only when the complexity gate at actions-ref
+# fails on it, which proves the configured gate can still fail. Set runs-on to the label of a self-hosted runner
+# to run every job there; a job started with `uses:` cannot choose its own runner, so this input is the only way.
+# The code and canary jobs run in a container, so that runner needs Docker.
 #
 # The caller repository carries the configs these jobs read: .qlty/qlty.toml and .qlty/configs/ (Qlty plugins,
 # including PMD rules), .vale.ini (prose), and the Gradle tasks named by the inputs. Qlty CLI is licensed under
@@ -44,6 +46,10 @@ on:
         description: Run the prose job. Set false for a repository with no .vale.ini.
         type: boolean
         default: true
+      canary:
+        description: Run the canary job, which passes only when the complexity gate, with this call's ccn-max, cognitive-max, pathspec and extensions, fails on a planted fixture.
+        type: boolean
+        default: false
       changed-lines-only:
         description: Gate only the lines a pull request changes.
         type: boolean
@@ -289,3 +295,28 @@ jobs:
           min_alert_level: suggestion
           filter_mode: nofilter
           files: all
+
+  canary:
+    name: Prove the complexity gate can fail
+    if: ${{ inputs.canary }}
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 10
+    # The code job's image, so the canary runs lizard where the gate does.
+    container:
+      image: python:3.11.17-trixie@sha256:50cfccc707e8721201ee018bfd7f6a85d8eacf49c4f9f75833a2aba09a10411f
+    steps:
+      # This repository at actions-ref. The canary plants its fixture in a new repository under RUNNER_TEMP, so files an
+      # earlier job left in the workspace on a reused self-hosted runner are never scored or changed.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: Gorpokki/minecraft-mod-actions
+          ref: ${{ inputs.actions-ref }}
+          path: .mma-actions
+          persist-credentials: false
+      - name: Pass only when the complexity gate fails on a planted fixture
+        uses: ./.mma-actions/complexity-canary
+        with:
+          ccn-max: ${{ inputs.ccn-max }}
+          cognitive-max: ${{ inputs.cognitive-max }}
+          pathspec: ${{ inputs.pathspec }}
+          extensions: ${{ inputs.extensions }}
