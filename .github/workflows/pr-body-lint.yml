@@ -6,9 +6,10 @@ name: PR body lint
 #   - a show-me sketch in the Change section: a fenced code block, a Mermaid block or an image.
 #   - the words "before" and "after" in the Evidence section.
 #   - a "Code quality:" line with at least one digit, when the pull request changes a code file.
-# On failure the check lists every missing item and fails. The body and the changed file list are read from the
-# event and the API on every run, so an edit of the body is checked again. Extensions that count as code are set
-# by code-extensions (default in the README); json is not code.
+# On failure the check lists every missing item and fails. The body is read from the event on every run, so an edit
+# of the body is checked again. The changed file list is fetched from the API only when the body has no valid
+# "Code quality:" line. Extensions that count as code are set by code-extensions (default in the README); json is
+# not code.
 #
 # The job is named "Check PR body". Its check run is named "<caller job name> / Check PR body", where the caller
 # job name is the `name:` of the caller job, or its id when it has no `name:`. With the caller job below the check
