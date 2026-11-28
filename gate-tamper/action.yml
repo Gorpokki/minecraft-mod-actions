@@ -1,0 +1,23 @@
+name: Gate tamper check
+description: Fail a pull request that changes a quality gate (workflows, thresholds, tool configs, or an added suppression marker) until a person other than its author approves its head commit.
+inputs:
+  paths:
+    description: git pathspecs of the gate files, one per line. Empty uses the defaults listed in the README.
+    default: ''
+  token:
+    description: Token that reads the pull request's reviews. It needs pull-requests read.
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - name: Check for gate changes and a human approval
+      shell: bash
+      env:
+        PATHS: ${{ inputs.paths }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+      run: |
+        args=()
+        while IFS= read -r spec; do
+          [ -z "$spec" ] || args+=(--path "$spec")
+        done <<< "$PATHS"
+        python3 "$GITHUB_ACTION_PATH/gate_tamper.py" "${args[@]}"

@@ -1,0 +1,59 @@
+name: Gate tamper check
+
+# Reusable check for pull requests. It fails when a pull request changes a quality gate: a workflow, a tool config,
+# a threshold or baseline file, or an added inline suppression marker. It passes again only after a person other
+# than the author approves the pull request's head commit. A label is not enough, since any token can add one.
+#
+# Call it from a workflow that runs on pull_request, and grant pull-requests: read so it can read the reviews.
+# Make its job a required status check, or a pull request can delete the caller job and skip the check.
+# After the approving review, re-run the failed job, or also trigger the caller on pull_request_review.
+#
+#   tamper:
+#     permissions:
+#       contents: read
+#       pull-requests: read
+#     uses: Gorpokki/minecraft-mod-actions/.github/workflows/gate-tamper.yml@<40-char-sha> # vX.Y.Z
+#     with:
+#       actions-ref: <the same 40-char-sha>
+
+on:
+  workflow_call:
+    inputs:
+      actions-ref:
+        description: Commit SHA of this repository, the same one the caller pins this workflow to. Its composite actions are checked out at this ref.
+        type: string
+        required: true
+      runs-on:
+        description: Runner label for the job, one label.
+        type: string
+        default: ubuntu-24.04
+      paths:
+        description: git pathspecs of the gate files, one per line. Empty uses the defaults listed in the README.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  tamper:
+    name: Require human review for gate changes
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the composite actions
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: Gorpokki/minecraft-mod-actions
+          ref: ${{ inputs.actions-ref }}
+          path: .mma-actions
+          persist-credentials: false
+      - name: Fail gate changes without a human approval
+        uses: ./.mma-actions/gate-tamper
+        with:
+          paths: ${{ inputs.paths }}
