@@ -16,6 +16,9 @@ inputs:
   base:
     description: Base ref, such as origin/main. Empty checks every function in the repository. The checkout needs full history.
     default: ''
+  pr-base:
+    description: Base ref of the pull request, such as origin/main. The gate fails when the pull request changes a source file but the gate measured no file. Empty uses base, and no base turns this check off.
+    default: ''
   lizard-version:
     description: Version of the lizard package to install with pip.
     default: '1.24.1'
@@ -23,6 +26,9 @@ outputs:
   findings:
     description: Number of functions above a limit.
     value: ${{ steps.gate.outputs.findings }}
+  measured:
+    description: Number of files the gate measured.
+    value: ${{ steps.gate.outputs.measured }}
 runs:
   using: composite
   steps:
@@ -39,10 +45,12 @@ runs:
         COGNITIVE_MAX: ${{ inputs.cognitive-max }}
         PATHSPEC: ${{ inputs.pathspec }}
         BASE: ${{ inputs.base }}
+        PR_BASE: ${{ inputs.pr-base }}
         EXTENSIONS: ${{ inputs.extensions }}
       run: |
         args=(--ccn-max "$CCN_MAX" --cognitive-max "$COGNITIVE_MAX")
         [ -z "$BASE" ] || args+=(--base "$BASE")
+        [ -z "$PR_BASE" ] || args+=(--pr-base "$PR_BASE")
         while IFS= read -r spec; do
           [ -z "$spec" ] || args+=(--pathspec "$spec")
         done <<< "$PATHSPEC"

@@ -178,6 +178,67 @@ class ExtensionTest(RepoTest):
         self.assertIn('skipped 1', out)
 
 
+class SentinelTest(RepoTest):
+    def run_gate(self, *args):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = lizard_gate.main(list(args))
+        return code, out.getvalue()
+
+    def test_changed_source_with_pathspec_that_matches_nothing_fails(self):
+        self.commit(**{'a.py': 'x = 1\n'})
+        self.commit(**{'tools/b.py': 'def f():\n    return 1\n'})
+        code, out = self.run_gate('--base', 'HEAD~1', '--pathspec', '*.java')
+        self.assertEqual(1, code, out)
+        self.assertIn('changes 1 source file(s)', out)
+        self.assertIn('tools/b.py', out)
+        self.assertIn('measured 0 file(s)', out)
+
+    def test_every_function_mode_with_pr_base_fails_when_nothing_is_measured(self):
+        self.commit(**{'a.py': 'x = 1\n'})
+        self.commit(**{'a.py': 'x = 2\n'})
+        code, out = self.run_gate('--pr-base', 'HEAD~1', '--pathspec', '*.java')
+        self.assertEqual(1, code, out)
+        self.assertIn('.py .js .cjs .cs .java', out)
+
+    def test_star_extensions_use_the_default_source_list(self):
+        self.commit(**{'a.py': 'x = 1\n'})
+        self.commit(**{'a.py': 'x = 2\n'})
+        code, out = self.run_gate('--pr-base', 'HEAD~1', '--pathspec', '*.java', '--extensions', '*')
+        self.assertEqual(1, code, out)
+
+    def test_extensions_input_is_the_source_filter(self):
+        self.commit(**{'a.py': 'x = 1\n'})
+        self.commit(**{'a.py': 'x = 2\n'})
+        code, out = self.run_gate('--base', 'HEAD~1', '--pathspec', '*.java', '--extensions', '.java')
+        self.assertEqual(0, code, out)
+
+    def test_pull_request_with_no_source_change_passes(self):
+        self.commit(**{'a.py': 'x = 1\n'})
+        self.commit(**{'notes.md': 'x\n', '.github/workflows/server-boot.yml': WAIT_FOR})
+        code, out = self.run_gate('--pr-base', 'HEAD~1', '--pathspec', '*.java')
+        self.assertEqual(0, code, out)
+
+    def test_deleted_source_file_does_not_trip_the_sentinel(self):
+        self.commit(**{'a.py': 'x = 1\n'})
+        subprocess.run(['git', 'rm', '-q', 'a.py'], check=True)
+        self.commit(**{'notes.md': 'x\n'})
+        code, out = self.run_gate('--base', 'HEAD~1', '--pathspec', '*.java')
+        self.assertEqual(0, code, out)
+
+    def test_no_base_keeps_the_sentinel_off(self):
+        self.commit(**{'a.py': 'x = 1\n'})
+        code, out = self.run_gate('--pathspec', '*.java')
+        self.assertEqual(0, code, out)
+        self.assertIn('measured 0 file(s)', out)
+
+    def test_measured_file_passes(self):
+        self.commit(**{'a.py': 'x = 1\n'})
+        self.commit(**{'a.py': 'x = 2\n'})
+        code, out = self.run_gate('--base', 'HEAD~1', '--pathspec', '.')
+        self.assertEqual(0, code, out)
+        self.assertIn('measured 1 file(s)', out)
+
+
 def nested_builders(server_ifs, client_ifs):
     def build(n):
         return 'void build(int x) {' + ''.join(f' if (x == {i}) {{ return; }}' for i in range(n)) + ' }'
