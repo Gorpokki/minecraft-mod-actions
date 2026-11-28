@@ -185,6 +185,8 @@ jobs:
           skip-overridden-rules: ${{ inputs.skip-overridden-rules }}
       # Lizard misreads some record declarations and then skips a file's functions.
       # Add complexity rules to the PMD config as a backup.
+      # pr-base turns on the sentinel in both modes: the step fails when the pull request changes a source file
+      # but pathspec and extensions match no tracked file. On a run with no pull request, github.base_ref is empty and it stays off.
       - name: Fail functions above the complexity limits
         if: ${{ !cancelled() }}
         uses: ./.mma-actions/complexity-ratchet
@@ -194,6 +196,7 @@ jobs:
           pathspec: ${{ inputs.pathspec }}
           extensions: ${{ inputs.extensions }}
           base: ${{ inputs.changed-lines-only && env.BASE || '' }}
+          pr-base: ${{ github.base_ref && env.BASE || '' }}
 
   workflows:
     name: Scan workflow files

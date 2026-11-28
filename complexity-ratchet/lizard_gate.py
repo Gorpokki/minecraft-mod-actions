@@ -8,7 +8,14 @@ Without --base, every function in every tracked file that matches the pathspecs 
 changed functions count: a function fails when it is new or got worse and ends above a limit. Function moves
 and renames count as new.
 
-Usage: lizard_gate.py [--base REF] [--ccn-max N] [--cognitive-max N] [--pathspec GLOB ...] [--extensions EXT ...]
+Sentinel: when the pull request changes a source file but the pathspecs and --extensions match no tracked file,
+the gate fails, so a pathspec that matches nothing cannot pass silently. A pull request whose changes fall outside
+the pathspecs still passes. Source files are the files the pull request adds, modifies or renames (merge base of
+--pr-base, or of --base, to HEAD, every path) whose extension is in --extensions, or in the default source list when
+--extensions is '*'. Without --pr-base and --base there is no pull request and no sentinel.
+
+Usage: lizard_gate.py [--base REF] [--pr-base REF] [--ccn-max N] [--cognitive-max N] [--pathspec GLOB ...]
+                      [--extensions EXT ...]
 """
 import argparse
 import ast
@@ -128,9 +135,29 @@ def changed_functions(analyzer, metrics, pathspecs, base, extensions):
     return bad, checked, skipped
 
 
+def changed_sources(base, extensions):
+    """Files the pull request adds, modifies or renames, in every path, whose extension is a source extension."""
+    base = git('merge-base', base, 'HEAD').strip()
+    changes = git('diff', '--name-only', '--find-renames', '--diff-filter=AMR', base, 'HEAD')
+    return [path for path in changes.splitlines() if path.endswith(extensions or SOURCES)]
+
+
+def sentinel(pr_base, pathspecs, extensions):
+    """Message when the pull request changes source files but the pathspecs and extensions match no tracked file, else empty."""
+    if not pr_base or any(wanted(path, extensions) for path in git('ls-files', '--', *pathspecs).splitlines()):
+        return ''
+    sources = changed_sources(pr_base, extensions)
+    if not sources:
+        return ''
+    return (f'lizard gate: the pull request changes {len(sources)} source file(s) with extensions '
+            f"{' '.join(extensions or SOURCES)}, for example {sources[0]}, but the pathspec and extensions inputs match no tracked file. "
+            'Fix the pathspec or extensions input so the gate measures them.')
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--base', default='', help='Base ref. Empty checks every function.')
+    parser.add_argument('--pr-base', default='', help='Base ref of the pull request for the sentinel. Default: --base')
     parser.add_argument('--ccn-max', type=int, default=10)
     parser.add_argument('--cognitive-max', type=int, default=15)
     parser.add_argument('--pathspec', action='append', default=[], help='git pathspec; repeatable. Default *.java')
@@ -141,10 +168,16 @@ def main(argv):
     metrics = (('CCN', args.ccn_max), ('cognitive', args.cognitive_max))
     analyzer = lizard.FileAnalyzer(lizard.get_extensions(['cognitive']))
     if args.base:
-        bad, _checked, skipped = changed_functions(analyzer, metrics, pathspecs, args.base, extensions)
+        bad, checked, skipped = changed_functions(analyzer, metrics, pathspecs, args.base, extensions)
     else:
-        bad, _checked, skipped = every_function(analyzer, metrics, pathspecs, extensions)
-    print('\n'.join(bad) or 'lizard gate: pass')
+        bad, checked, skipped = every_function(analyzer, metrics, pathspecs, extensions)
+    return report(bad, sentinel(args.pr_base or args.base, pathspecs, extensions), checked, skipped)
+
+
+def report(bad, empty, checked, skipped):
+    """Print the result, write the step outputs, and return the exit code."""
+    print('\n'.join(bad) or empty or 'lizard gate: pass')
+    print(f'lizard gate: measured {checked} file(s)')
     if skipped:
         print(f'lizard gate: skipped {skipped} file(s) not matching --extensions')
     if bad:
@@ -152,7 +185,7 @@ def main(argv):
     if os.environ.get('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
             out.write(f'findings={len(bad)}\n')
-    return 1 if bad else 0
+    return 1 if bad or empty else 0
 
 
 if __name__ == '__main__':
