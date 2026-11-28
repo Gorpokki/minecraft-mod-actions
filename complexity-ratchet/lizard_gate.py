@@ -8,10 +8,11 @@ Without --base, every function in every tracked file that matches the pathspecs 
 changed functions count: a function fails when it is new or got worse and ends above a limit. Function moves
 and renames count as new.
 
-Sentinel: when the pull request changes a source file but the gate measured no file at all, the gate fails, so a
-pathspec that matches nothing cannot pass silently. Source files are the files the pull request adds, modifies or
-renames (merge base of --pr-base, or of --base, to HEAD, every path) whose extension is in --extensions, or in the
-default source list when --extensions is '*'. Without --pr-base and --base there is no pull request and no sentinel.
+Sentinel: when the pull request changes a source file but the pathspecs and --extensions match no tracked file,
+the gate fails, so a pathspec that matches nothing cannot pass silently. A pull request whose changes fall outside
+the pathspecs still passes. Source files are the files the pull request adds, modifies or renames (merge base of
+--pr-base, or of --base, to HEAD, every path) whose extension is in --extensions, or in the default source list when
+--extensions is '*'. Without --pr-base and --base there is no pull request and no sentinel.
 
 Usage: lizard_gate.py [--base REF] [--pr-base REF] [--ccn-max N] [--cognitive-max N] [--pathspec GLOB ...]
                       [--extensions EXT ...]
@@ -141,15 +142,15 @@ def changed_sources(base, extensions):
     return [path for path in changes.splitlines() if path.endswith(extensions or SOURCES)]
 
 
-def sentinel(pr_base, checked, extensions):
-    """Message when the pull request changes source files but the gate measured none, else empty."""
-    if not pr_base or checked:
+def sentinel(pr_base, pathspecs, extensions):
+    """Message when the pull request changes source files but the pathspecs and extensions match no tracked file, else empty."""
+    if not pr_base or any(wanted(path, extensions) for path in git('ls-files', '--', *pathspecs).splitlines()):
         return ''
     sources = changed_sources(pr_base, extensions)
     if not sources:
         return ''
     return (f'lizard gate: the pull request changes {len(sources)} source file(s) with extensions '
-            f"{' '.join(extensions or SOURCES)}, for example {sources[0]}, but the gate measured 0 files. "
+            f"{' '.join(extensions or SOURCES)}, for example {sources[0]}, but the pathspec and extensions inputs match no tracked file. "
             'Fix the pathspec or extensions input so the gate measures them.')
 
 
@@ -170,7 +171,7 @@ def main(argv):
         bad, checked, skipped = changed_functions(analyzer, metrics, pathspecs, args.base, extensions)
     else:
         bad, checked, skipped = every_function(analyzer, metrics, pathspecs, extensions)
-    return report(bad, sentinel(args.pr_base or args.base, checked, extensions), checked, skipped)
+    return report(bad, sentinel(args.pr_base or args.base, pathspecs, extensions), checked, skipped)
 
 
 def report(bad, empty, checked, skipped):
@@ -183,7 +184,7 @@ def report(bad, empty, checked, skipped):
         print('Split the function, or add a reviewed `// #lizard forgive` comment inside it.')
     if os.environ.get('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
-            out.write(f'findings={len(bad)}\nmeasured={checked}\n')
+            out.write(f'findings={len(bad)}\n')
     return 1 if bad or empty else 0
 
 

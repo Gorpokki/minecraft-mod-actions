@@ -193,6 +193,25 @@ class SentinelTest(RepoTest):
         self.assertIn('tools/b.py', out)
         self.assertIn('measured 0 file(s)', out)
 
+    def test_changed_lines_pull_request_outside_pathspec_passes(self):
+        self.commit(**{'A.java': 'class A {}\n', 'tools/gen.py': 'x = 1\n'})
+        self.commit(**{'tools/gen.py': 'x = 2\n', '.github/scripts/x.js': 'let y = 1;\n'})
+        code, out = self.run_gate('--base', 'HEAD~1', '--pathspec', '*.java')
+        self.assertEqual(0, code, out)
+        self.assertIn('measured 0 file(s)', out)
+
+    def test_changed_lines_pull_request_outside_narrow_pathspec_passes(self):
+        self.commit(**{'src/main/java/A.java': 'class A {}\n'})
+        self.commit(**{'src/test/java/ATest.java': 'class ATest {}\n'})
+        code, out = self.run_gate('--base', 'HEAD~1', '--pathspec', 'src/main/java/**')
+        self.assertEqual(0, code, out)
+
+    def test_tracked_file_with_other_extension_does_not_satisfy_the_sentinel(self):
+        self.commit(**{'A.kt': 'class A\n'})
+        self.commit(**{'tools/b.py': 'x = 1\n'})
+        code, out = self.run_gate('--base', 'HEAD~1', '--pathspec', '*.kt', '--extensions', '.py')
+        self.assertEqual(1, code, out)
+
     def test_every_function_mode_with_pr_base_fails_when_nothing_is_measured(self):
         self.commit(**{'a.py': 'x = 1\n'})
         self.commit(**{'a.py': 'x = 2\n'})
