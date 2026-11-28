@@ -1,82 +1,139 @@
+"""Run the complexity-canary composite action, and the complexity-ratchet action it calls, from their action.yml.
+
+A small runner executes each composite step the way GitHub Actions does: `run` steps in bash with their resolved
+`env`, `uses: ./...` steps as nested composite actions, `continue-on-error`, step outcomes and outputs. Lizard's
+CCN and cognitive scores are the oracle for the fixture; the canary must pass on a working gate and fail on a gate
+whose wiring is broken.
+"""
 import os
+import re
+import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-CANARY = Path(__file__).resolve().parent / 'canary.py'
+import yaml
+
+REPO = Path(__file__).resolve().parent.parent
+EXPRESSION = re.compile(r'\$\{\{\s*([\w.-]+)\s*\}\}')
 
 
-def canary(*args):
-    return subprocess.run([sys.executable, str(CANARY), *args], capture_output=True, text=True)
+class Composite:
+    def __init__(self, workspace, home):
+        self.workspace = workspace
+        self.home = home
+        self.log = []
+
+    def run(self, action, inputs):
+        """Run a composite action. Return its outcome and outputs."""
+        spec = yaml.safe_load(Path(action, 'action.yml').read_text(encoding='utf-8'))
+        context = {f'inputs.{k}': str(v.get('default', '')) for k, v in spec.get('inputs', {}).items()}
+        context.update({f'inputs.{k}': v for k, v in inputs.items()})
+        resolve = lambda text: EXPRESSION.sub(lambda m: context.get(m.group(1), ''), str(text))
+        result = 'success'
+        for step in spec['runs']['steps']:
+            if 'uses' in step:
+                outcome, outputs = self.run(Path(self.workspace, step['uses']),
+                                            {k: resolve(v) for k, v in step.get('with', {}).items()})
+            else:
+                outcome, outputs = self.shell(action, resolve(step['run']),
+                                              {k: resolve(v) for k, v in step.get('env', {}).items()})
+            if 'id' in step:
+                context[f"steps.{step['id']}.outcome"] = outcome
+                context.update({f"steps.{step['id']}.outputs.{k}": v for k, v in outputs.items()})
+            if outcome == 'failure' and not step.get('continue-on-error'):
+                result = 'failure'
+                break
+        return result, {k: resolve(v['value']) for k, v in spec.get('outputs', {}).items()}
+
+    def shell(self, action, script, env):
+        with tempfile.NamedTemporaryFile('r', encoding='utf-8') as output:
+            result = subprocess.run(
+                ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', script],
+                cwd=self.workspace, capture_output=True, text=True,
+                env={**os.environ, **env, 'HOME': self.home, 'GITHUB_WORKSPACE': self.workspace,
+                     'GITHUB_ACTION_PATH': str(action), 'GITHUB_OUTPUT': output.name})
+            outputs = dict(line.split('=', 1) for line in output.read().splitlines() if '=' in line)
+        self.log.append(result.stdout + result.stderr)
+        return ('success' if result.returncode == 0 else 'failure'), outputs
 
 
-class RealGateTest(unittest.TestCase):
-    """The real gate must fail on the fixture for any limits and any pathspec that can host it."""
-
-    def assertPasses(self, *args):
-        result = canary(*args)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        return result.stdout
-
-    def test_default_configuration(self):
-        self.assertPasses()
-
-    def test_high_limits_still_exceeded(self):
-        out = self.assertPasses('--ccn-max', '50', '--cognitive-max', '70')
-        self.assertIn('CCN 0 -> 72 (max 50)', out)
-        self.assertIn('cognitive 0 -> 71 (max 70)', out)
-
-    def test_nested_java_pathspec(self):
-        out = self.assertPasses('--pathspec', 'src/main/java/**/*.java', '--extensions', '.java')
-        self.assertIn('fixture src/main/java/canary/Canary.java', out)
-
-    def test_python_directory_pathspec(self):
-        out = self.assertPasses('--pathspec', 'tools\nscripts/', '--extensions', '.py')
-        self.assertIn('fixture tools/Canary.py', out)
-
-    def test_every_extension_with_javascript_pathspec(self):
-        out = self.assertPasses('--pathspec', '*.js', '--extensions', '*')
-        self.assertIn('fixture Canary.js', out)
-
-    def test_no_host_fails_loudly(self):
-        result = canary('--pathspec', 'docs/*.md')
-        self.assertEqual(result.returncode, 1)
-        self.assertIn('No fixture can be planted', result.stdout)
-
-    def test_extension_without_fixture_fails_loudly(self):
-        result = canary('--pathspec', '*.kt', '--extensions', '.kt')
-        self.assertEqual(result.returncode, 1)
-        self.assertIn('No fixture can be planted', result.stdout)
-
-
-class BrokenGateTest(unittest.TestCase):
-    """A gate that cannot fail, or that drops a metric, must fail the canary."""
-
-    def gate(self, body):
+class CanaryTest(unittest.TestCase):
+    def canary(self, inputs=None, break_ratchet=None):
+        """Run the canary in a workspace like the canary job's: this repository at .mma-actions, nothing else."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        path = Path(tmp.name, 'gate.py')
-        path.write_text('import os, sys\n' + body, encoding='utf-8')
-        return str(path)
+        workspace, home = Path(tmp.name, 'workspace'), Path(tmp.name, 'home')
+        home.mkdir()
+        for action in ('complexity-canary', 'complexity-ratchet'):
+            shutil.copytree(REPO / action, workspace / '.mma-actions' / action,
+                            ignore=shutil.ignore_patterns('__pycache__'))
+        if break_ratchet:
+            action_yml = workspace / '.mma-actions' / 'complexity-ratchet' / 'action.yml'
+            text = action_yml.read_text(encoding='utf-8')
+            broken = text.replace(*break_ratchet)
+            self.assertNotEqual(broken, text, 'the fault was not injected')
+            action_yml.write_text(broken, encoding='utf-8')
+        runner = Composite(str(workspace), str(home))
+        outcome, _ = runner.run(workspace / '.mma-actions' / 'complexity-canary', inputs or {})
+        return outcome, ''.join(runner.log)
 
-    def test_passing_gate_fails_canary(self):
-        gate = self.gate("open(os.environ['GITHUB_OUTPUT'], 'a').write('findings=0\\n')\nprint('lizard gate: pass')\n")
-        result = canary('--gate', gate)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn('did not fail on the planted fixture', result.stdout)
+    def assertPasses(self, inputs=None):
+        outcome, log = self.canary(inputs)
+        self.assertEqual(outcome, 'success', log)
+        return log
 
-    def test_gate_without_cognitive_finding_fails_canary(self):
-        gate = self.gate("open(os.environ['GITHUB_OUTPUT'], 'a').write('findings=2\\n')\n"
-                         "print('Canary.java:2: Canary::over(int) CCN 0 -> 12 (max 10)')\nsys.exit(1)\n")
-        result = canary('--gate', gate)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn('metrics: CCN', result.stdout)
+    def assertFails(self, inputs=None, break_ratchet=None):
+        outcome, log = self.canary(inputs, break_ratchet)
+        self.assertEqual(outcome, 'failure', log)
+        return log
 
-    def test_crashing_gate_fails_canary(self):
-        result = canary('--gate', self.gate("sys.exit(1)\n"))
-        self.assertEqual(result.returncode, 1)
+    def test_default_configuration(self):
+        log = self.assertPasses()
+        self.assertIn('canary: every function: the gate failed with 2 findings', log)
+        self.assertIn('canary: changed functions: the gate failed with 2 findings', log)
+
+    def test_high_limits_still_exceeded(self):
+        log = self.assertPasses({'ccn-max': '50', 'cognitive-max': '70'})
+        self.assertIn('CCN 0 -> 72 (max 50)', log)
+        self.assertIn('cognitive 0 -> 71 (max 70)', log)
+
+    def test_nested_java_pathspec(self):
+        log = self.assertPasses({'pathspec': 'src/main/java/**/*.java', 'extensions': '.java'})
+        self.assertIn('planted src/main/java/canary/Canary.java', log)
+
+    def test_python_directory_pathspec(self):
+        log = self.assertPasses({'pathspec': 'tools\nscripts/', 'extensions': '.py'})
+        self.assertIn('planted tools/Canary.py', log)
+
+    def test_every_extension_with_javascript_pathspec(self):
+        log = self.assertPasses({'pathspec': '*.js', 'extensions': '*'})
+        self.assertIn('planted Canary.js', log)
+
+    def test_no_host_fails_loudly(self):
+        log = self.assertFails({'pathspec': 'docs/*.md'})
+        self.assertIn('No fixture can be planted', log)
+
+    def test_extension_without_fixture_fails_loudly(self):
+        log = self.assertFails({'pathspec': '*.kt', 'extensions': '.kt'})
+        self.assertIn('No fixture can be planted', log)
+
+    def test_dropped_pathspec_wiring_fails_canary(self):
+        log = self.assertFails({'pathspec': 'src/*.py', 'extensions': '.py'},
+                               ('args+=(--pathspec "$spec")', ':'))
+        self.assertIn('lizard gate: pass', log)
+        self.assertIn('the gate did not fail on the planted fixture', log)
+
+    def test_unsplit_extensions_wiring_fails_canary(self):
+        log = self.assertFails({'pathspec': '*.py', 'extensions': '.java .py'},
+                               ('args+=(--extensions "${exts[@]}")', 'args+=(--extensions "$EXTENSIONS")'))
+        self.assertIn('lizard gate: pass', log)
+        self.assertIn('the gate did not fail on the planted fixture', log)
+
+    def test_dropped_cognitive_metric_fails_canary(self):
+        log = self.assertFails(break_ratchet=('--cognitive-max "$COGNITIVE_MAX"', '--cognitive-max 100000'))
+        self.assertIn('findings: 1', log)
 
 
 if __name__ == '__main__':

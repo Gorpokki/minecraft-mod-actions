@@ -2,7 +2,9 @@
 
 A negative control for [complexity-ratchet](../complexity-ratchet). It passes only when the gate fails, so it proves the gate, with your configuration, can still fail.
 
-It writes one function with `max(ccn-max, cognitive-max) + 1` flat `if` statements, which is above both limits, into a new git repository in a temporary folder. The file sits at a path your `pathspec` selects and has one of your `extensions`, so nothing else ever scores it. Then it runs the gate twice: on every function, and on only the functions changed since an empty root commit. Each run must exit 1 and report a CCN finding and a cognitive finding on the fixture. A gate that passes, crashes, or drops a metric fails the canary. When no `.java`, `.cs`, `.js`, `.cjs` or `.py` file can be placed where your pathspecs and extensions select it, the canary fails and says so.
+It makes the workspace root a new git repository, with an empty root commit and one commit that adds one function with `max(ccn-max, cognitive-max) + 1` flat `if` statements, which is above both limits. The file sits at a path your `pathspec` selects and has one of your `extensions`. Then it runs the [complexity-ratchet](../complexity-ratchet) action twice, with the same inputs: on every function, and on only the functions changed since the root commit. Each run must fail and report two findings, a CCN finding and a cognitive finding on the fixture. A gate that passes, crashes, or drops a metric fails the canary. When no `.java`, `.cs`, `.js`, `.cjs` or `.py` file can be placed where your pathspecs and extensions select it, the canary fails and says so.
+
+Run it in its own job, with this repository checked out at `.mma-actions` in an otherwise empty workspace: the action calls `./.mma-actions/complexity-ratchet`. Python 3 and git must be on the path; the reusable quality workflow uses the `code` job's container.
 
 | Input | Default | Meaning |
 |---|---|---|

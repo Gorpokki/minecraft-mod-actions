@@ -12,7 +12,7 @@ name: Quality checks
 # build or no .vale.ini. Set canary to true to add the canary job: it plants a fixture above ccn-max and
 # cognitive-max where pathspec and extensions select it, and passes only when the complexity gate at actions-ref
 # fails on it, which proves the configured gate can still fail. Set runs-on to the label of a self-hosted runner to run every job there; a job started
-# with `uses:` cannot choose its own runner, so this input is the only way. The code job runs in a container, so
+# with `uses:` cannot choose its own runner, so this input is the only way. The code and canary jobs run in a container, so
 # that runner needs Docker.
 #
 # The caller repository carries the configs these jobs read: .qlty/qlty.toml and .qlty/configs/ (Qlty plugins,
@@ -301,15 +301,19 @@ jobs:
     if: ${{ inputs.canary }}
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 10
+    # The code job's image, so the canary runs lizard where the gate does.
+    container:
+      image: python:3.11.17-trixie@sha256:50cfccc707e8721201ee018bfd7f6a85d8eacf49c4f9f75833a2aba09a10411f
     steps:
-      # This repository at actions-ref. The canary plants its fixture in a temporary repository, never here.
+      # This repository at actions-ref. The canary makes the workspace root a new repository that holds only its fixture.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: Gorpokki/minecraft-mod-actions
           ref: ${{ inputs.actions-ref }}
+          path: .mma-actions
           persist-credentials: false
       - name: Pass only when the complexity gate fails on a planted fixture
-        uses: ./complexity-canary
+        uses: ./.mma-actions/complexity-canary
         with:
           ccn-max: ${{ inputs.ccn-max }}
           cognitive-max: ${{ inputs.cognitive-max }}
