@@ -1,4 +1,9 @@
 config_version = "0"
 
+[[source]]
+name = "default"
+default = true
+
 [[plugin]]
 name = "actionlint"
+version = "1.7.12"
