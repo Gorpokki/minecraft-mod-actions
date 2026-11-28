@@ -57,3 +57,4 @@ jobs:
         run: |
           python3 -m unittest discover -s complexity-ratchet
           python3 -m unittest discover -s sarif-changed-lines
+          python3 -m unittest discover -s pr-body-lint

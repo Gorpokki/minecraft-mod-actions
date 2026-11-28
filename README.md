@@ -9,6 +9,7 @@ Licensed under the MIT License (see `LICENSE`). The tools these actions download
 | Piece | Type | What it does |
 |---|---|---|
 | [`.github/workflows/quality.yml`](.github/workflows/quality.yml) | Reusable workflow | Qlty lint and smells (with PMD rules), complexity ratchet, poutine, zizmor, tests with coverage, PIT mutation score, Vale prose |
+| [`.github/workflows/pr-body-lint.yml`](.github/workflows/pr-body-lint.yml) | Reusable workflow | Fails a pull request whose body lacks the standard headings, the Change sketch, before and after evidence, or a `Code quality:` line with numbers when code changed. Check run name: `<caller job name> / Check PR body`, for example `pr-body / Check PR body` |
 | [`server-boot`](server-boot) | Composite action | Boots a headless server from a built jar, waits for the ready line, stops it, checks the log, and always kills leftover processes |
 | [`complexity-ratchet`](complexity-ratchet) | Composite action | Fails functions above a CCN or cognitive limit, for the whole repository or only for new or worsened functions |
 | [`sarif-changed-lines`](sarif-changed-lines) | Composite action | Gates a SARIF report on the lines a pull request changed |
@@ -82,7 +83,8 @@ These actions download and run the tools below. The table is a convenience, not 
 | JaCoCo | your Gradle build | Eclipse Public License 2.0 |
 | Vale, `vale-cli/vale-action` | `quality.yml` | MIT |
 | actionlint | `ci.yml` | MIT |
-| `actions/checkout`, `actions/setup-java` | `quality.yml` | MIT |
+| `actions/checkout` | `quality.yml`, `pr-body-lint.yml` | MIT |
+| `actions/setup-java` | `quality.yml` | MIT |
 | `gradle/actions/setup-gradle` | `quality.yml` | MIT, with a proprietary vendored caching component. See its `LICENSE` |
 | NeoForge (if your `start-command` installs it) | `server-boot` | LGPL-2.1 |
 
