@@ -87,7 +87,7 @@ Set `canary: true` to add the canary job. It runs in the `code` job's container 
 
 ### Require human review for gate changes
 
-A pull request can weaken the checks it is checked by: edit a workflow or a threshold, or add a suppression comment. The gate tamper workflow fails such a pull request until a repository owner, member or collaborator other than its author approves its head commit. It is a separate workflow because it runs on `pull_request_target`, so the base branch's copy of the caller workflow runs, not the pull request's copy. It reads the pull request through the API and never checks out its code. See [`gate-tamper`](gate-tamper) for the files, threshold keys and markers it watches, and for what the check does not see.
+A pull request can weaken the checks it is checked by: edit a workflow or a threshold, or add a suppression comment. The gate tamper workflow fails such a pull request until a repository owner, member or collaborator other than its author approves its head commit. Only the pull request author is excluded, not a person who pushed a commit to it, so also turn on the branch ruleset option "Require approval of the most recent reviewable push". It is a separate workflow because it runs on `pull_request_target`, so the base branch's copy of the caller workflow runs, not the pull request's copy. It reads the pull request through the API and never checks out its code. See [`gate-tamper`](gate-tamper) for the files, threshold keys and markers it watches, and for what the check does not see.
 
 ```yaml
 on:

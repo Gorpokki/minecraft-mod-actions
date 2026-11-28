@@ -37,7 +37,7 @@ The Vale styles directory, the `StylesPath` that `.vale.ini` names (for example 
 
 ## Human-review signal
 
-A gate change passes only with an `APPROVED` review on the head commit from a user account (`type: User`) that is not the author and whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`. On a public repository any signed-in account can approve, so an approval from a `CONTRIBUTOR` or `NONE` account does not count. The review carries the commit it approved, so a new push needs a new approval. A later `CHANGES_REQUESTED` or a dismissal from that reviewer cancels it. After the approval, re-run the failed job. A separate effort may change which signal is used.
+A gate change passes only with an `APPROVED` review on the head commit from a user account (`type: User`) that is not the pull request author and whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`. On a public repository any signed-in account can approve, so an approval from a `CONTRIBUTOR` or `NONE` account does not count. The review carries the commit it approved, so a new push needs a new approval. A later `CHANGES_REQUESTED` or a dismissal from that reviewer cancels it. Only the pull request author is excluded: a person who pushed a commit to the pull request, for example a maintainer who pushed a fix-up onto a Dependabot or contributor pull request, can approve their own gate change. Also turn on the branch ruleset option "Require approval of the most recent reviewable push", so the person who pushed last cannot be the approver. After the approval, re-run the failed job. A separate effort may change which signal is used.
 
 ## Caller wiring
 

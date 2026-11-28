@@ -3,7 +3,9 @@ name: Gate tamper check
 # Reusable check for pull requests. It fails when a pull request changes a quality gate: a workflow, a tool config,
 # a threshold or baseline file, a PIT or JaCoCo threshold in a Gradle build file, or an added inline suppression
 # marker. It passes again only after an owner, member or collaborator other than the author approves the pull
-# request's head commit. A later push needs a new approval.
+# request's head commit. A later push needs a new approval. Only the pull request author is excluded, not a person who
+# pushed a commit to it, so also turn on the branch ruleset option "Require approval of the most recent reviewable
+# push".
 #
 # Call it from a workflow that runs on pull_request_target. For that event GitHub runs the workflow file from the
 # base branch, so an edit to the caller workflow in the pull request does not change this run. The script fails on
