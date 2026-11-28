@@ -1,24 +1,34 @@
 #!/usr/bin/env python3
-"""Fail a pull request that changes a quality gate until a person other than its author approves it.
+"""Fail a pull request that changes a quality gate until a person other than its author signs off on it.
 
-A gate change is a changed file that matches one of the --path pathspecs (workflows, thresholds, baselines and
-tool configs), or an added line that carries a suppression marker from MARKERS. When the pull request has a gate
-change, it passes only with an APPROVED review on its head commit from a user account that is not the author.
+The check reads the pull request's files and patches from the REST API. It never checks out or runs pull request
+code. A gate change is one of these:
+- a changed file that matches a --path entry (workflows, tool configs, thresholds and baselines),
+- an added or removed line with a threshold key (THRESHOLD_KEYS and --threshold-key) in a Gradle build file,
+- an added line that carries a suppression marker from MARKERS,
+- a file whose patch the API leaves out or cuts short, or a file list the API cuts short, since neither can be read.
 
-The pull request comes from the event payload at GITHUB_EVENT_PATH. Reviews come from the REST API with the token
-in GITHUB_TOKEN, which needs pull-requests: read.
+With a gate change, the pull request passes only with the human-review signal that --review-signal selects:
+- approval: an APPROVED review on its head commit from a user account that is not the author and is an OWNER,
+  MEMBER or COLLABORATOR of the repository.
+- label: the --label label on the pull request, last added by a user account that is not the author.
 
-Usage: gate_tamper.py [--path PATHSPEC ...]    (default: DEFAULT_PATHS)
+The pull request comes from the pull_request_target event payload at GITHUB_EVENT_PATH. The token in GITHUB_TOKEN
+needs pull-requests: read.
+
+Usage: gate_tamper.py [--path PATH ...] [--threshold-key KEY ...] [--review-signal approval|label] [--label NAME]
 """
 import argparse
+import fnmatch
 import json
 import os
+import posixpath
 import re
-import subprocess
 import sys
 import urllib.request
 
-# Workflows, tool configs, thresholds and baselines of the quality workflow, as git pathspecs.
+# Workflows, tool configs, thresholds and baselines of the quality workflow: a directory (trailing /), a file, or a
+# glob, relative to the repository root.
 DEFAULT_PATHS = (
     '.github/workflows/',
     '.github/zizmor.yml',
@@ -28,6 +38,13 @@ DEFAULT_PATHS = (
     '.poutine.yml',
     '.github/poutine.yml',
 )
+
+# Gradle build files, where the caller keeps its PIT mutation floor and JaCoCo coverage rules.
+GRADLE_FILES = ('build.gradle', 'build.gradle.kts', 'gradle.properties')
+
+# Keys of the PIT and JaCoCo thresholds in a Gradle build.
+THRESHOLD_KEYS = ('mutationThreshold', 'mutationScore', 'coverageThreshold', 'testStrengthThreshold',
+                  'minimum', 'maximum', 'limit')
 
 # Inline suppression markers of the tools the quality workflow runs, with the tool that honours each one.
 # poutine has no inline marker; its skips live in .poutine.yml, which DEFAULT_PATHS covers.
@@ -41,79 +58,121 @@ MARKERS = (
     ('PIT', re.compile(r'@[\w.]*(?:DoNotMutate|CoverageIgnore)\b')),
 )
 
-
-def git(*args):
-    return subprocess.run(['git', *args], capture_output=True, text=True, check=True).stdout
-
-
-def changed_paths(base, pathspecs):
-    """Files the pull request adds, modifies, renames or deletes that match the pathspecs."""
-    return git('diff', '--name-only', '--no-renames', base, 'HEAD', '--', *pathspecs).splitlines()
+# Author associations of a reviewer whose approval counts.
+TRUSTED = ('OWNER', 'MEMBER', 'COLLABORATOR')
 
 
-def added_markers(base):
-    """(path, tool, line) for each line the pull request adds that carries a suppression marker."""
-    found, path = [], ''
-    for line in git('diff', '--unified=0', '--no-color', '--no-ext-diff', base, 'HEAD').splitlines():
-        if line.startswith('+++ '):
-            path = line[6:] if line.startswith('+++ b/') else ''
-        elif line.startswith('+') and path:
-            found += [(path, tool, line[1:].strip()) for tool, marker in MARKERS if marker.search(line)]
-    return found
-
-
-def fetch_reviews(api, repository, number, token):
-    """Every review of the pull request, following pages of 100."""
-    reviews, page = [], 1
+def fetch_pages(api, token, path):
+    """Every item of a REST list endpoint, following pages of 100."""
+    items, page = [], 1
     while True:
         request = urllib.request.Request(
-            f'{api}/repos/{repository}/pulls/{number}/reviews?per_page=100&page={page}',
+            f'{api}{path}?per_page=100&page={page}',
             headers={'Authorization': f'Bearer {token}', 'Accept': 'application/vnd.github+json'})
         with urllib.request.urlopen(request, timeout=30) as response:
             batch = json.load(response)
-        reviews += batch
+        items += batch
         if len(batch) < 100:
-            return reviews
+            return items
         page += 1
 
 
+def matches(path, spec):
+    return path == spec or path.startswith(spec.rstrip('/') + '/') or fnmatch.fnmatchcase(path, spec)
+
+
+def is_gradle_build(path):
+    return posixpath.basename(path) in GRADLE_FILES or path.startswith('gradle/')
+
+
+def file_changes(file, paths, threshold):
+    """Lines that describe each gate change in one entry of the pull request's file list."""
+    path = file['filename']
+    names = [path] + ([file['previous_filename']] if file.get('previous_filename') else [])
+    if any(matches(name, spec) for name in names for spec in paths):
+        return [f'{path}: changed gate file']
+    lines = (file.get('patch') or '').split('\n')
+    added = [line[1:] for line in lines if line.startswith('+')]
+    removed = [line[1:] for line in lines if line.startswith('-')]
+    gradle = any(is_gradle_build(name) for name in names)
+    if len(added) < file.get('additions', 1) or (gradle and len(removed) < file.get('deletions', 1)):
+        return [f'{path}: the API left out all or part of its patch, so it needs review']
+    found = [f'{path}: changed threshold line: {line.strip()}'
+             for line in (added + removed if gradle else []) if threshold.search(line)]
+    return found + [f'{path}: added {tool} suppression marker: {line.strip()}'
+                    for line in added for tool, marker in MARKERS if marker.search(line)]
+
+
+def gate_changes(files, changed_files, paths, threshold):
+    """Lines that describe each gate change in the pull request."""
+    found = [line for file in files for line in file_changes(file, paths, threshold)]
+    if len(files) < changed_files:
+        found.append(f'the API listed {len(files)} of {changed_files} changed files, so the rest need review')
+    return found
+
+
 def approver(reviews, author, head_sha):
-    """Login of a user, not the author, whose latest review approves the head commit. Empty when there is none."""
+    """Login of a trusted user, not the author, whose latest review approves the head commit. Empty when none."""
     latest = {}
     for review in reviews:
         user = review.get('user') or {}
         if user.get('type') == 'User' and user.get('login') != author and review.get('state') != 'COMMENTED':
             latest[user['login']] = review
     return next((login for login, review in latest.items()
-                 if review.get('state') == 'APPROVED' and review.get('commit_id') == head_sha), '')
+                 if review.get('state') == 'APPROVED' and review.get('commit_id') == head_sha
+                 and review.get('author_association') in TRUSTED), '')
 
 
-def gate_changes(base, pathspecs):
-    """Lines that describe each gate change in the pull request."""
-    return ([f'{path}: changed gate file' for path in changed_paths(base, pathspecs)]
-            + [f'{path}: added {tool} suppression marker: {line}' for path, tool, line in added_markers(base)])
+def labeler(events, author, label):
+    """Login of the user, not the author, who last added the label while it is still on. Empty when none."""
+    who = ''
+    for event in events:
+        if (event.get('label') or {}).get('name') != label:
+            continue
+        actor = event.get('actor') or {}
+        added = event.get('event') == 'labeled' and actor.get('type') == 'User' and actor.get('login') != author
+        who = actor['login'] if added else ''
+    return who
 
 
-def main(argv, fetch=fetch_reviews):
+def main(argv, fetch=fetch_pages):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('--path', action='append', default=[], help='git pathspec of a gate file; repeatable')
+    parser.add_argument('--path', action='append', default=[], help='gate file, directory or glob; repeatable')
+    parser.add_argument('--threshold-key', action='append', default=[],
+                        help='extra threshold key for Gradle build files; repeatable')
+    parser.add_argument('--review-signal', choices=('approval', 'label'), default='approval')
+    parser.add_argument('--label', default='gate-change-reviewed', help='label for --review-signal label')
     args = parser.parse_args(argv)
+    if os.environ.get('GITHUB_EVENT_NAME') != 'pull_request_target':
+        print('gate tamper check: run this from a workflow triggered by pull_request_target. Under any other '
+              "event the pull request's own copy of the workflow runs, and it can change the check.")
+        return 1
     with open(os.environ['GITHUB_EVENT_PATH'], encoding='utf-8') as f:
         pull = json.load(f)['pull_request']
-    base = git('merge-base', f"origin/{pull['base']['ref']}", 'HEAD').strip()
-    changes = gate_changes(base, args.path or DEFAULT_PATHS)
+    api, token = os.environ.get('GITHUB_API_URL', 'https://api.github.com'), os.environ['GITHUB_TOKEN']
+    repo, number = os.environ['GITHUB_REPOSITORY'], pull['number']
+    keys = THRESHOLD_KEYS + tuple(args.threshold_key)
+    threshold = re.compile(r'\b(?:' + '|'.join(map(re.escape, keys)) + r')\b')
+    files = fetch(api, token, f'/repos/{repo}/pulls/{number}/files')
+    changes = gate_changes(files, pull.get('changed_files', 0), args.path or DEFAULT_PATHS, threshold)
     if not changes:
         print('gate tamper check: pass, no gate change')
         return 0
     print('\n'.join(changes))
-    reviews = fetch(os.environ.get('GITHUB_API_URL', 'https://api.github.com'), os.environ['GITHUB_REPOSITORY'],
-                    pull['number'], os.environ['GITHUB_TOKEN'])
-    who = approver(reviews, pull['user']['login'], pull['head']['sha'])
+    author = pull['user']['login']
+    if args.review_signal == 'approval':
+        who = approver(fetch(api, token, f'/repos/{repo}/pulls/{number}/reviews'), author, pull['head']['sha'])
+        passed, needed = (f'{who} approved the head commit',
+                          'an approving review on its head commit from a repository owner, member or collaborator '
+                          'other than its author. After that review, re-run this job')
+    else:
+        who = labeler(fetch(api, token, f'/repos/{repo}/issues/{number}/events'), author, args.label)
+        passed, needed = (f'{who} added the {args.label} label',
+                          f'the {args.label} label, added by a person other than its author')
     if who:
-        print(f'gate tamper check: pass, {who} approved the head commit')
+        print(f'gate tamper check: pass, {passed}')
         return 0
-    print('gate tamper check: this pull request changes a quality gate. It needs an approving review on its head '
-          'commit from a person other than its author. After that review, re-run this job.')
+    print(f'gate tamper check: this pull request changes a quality gate. It needs {needed}.')
     return 1
 
 

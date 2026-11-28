@@ -1,20 +1,33 @@
 name: Gate tamper check
 
 # Reusable check for pull requests. It fails when a pull request changes a quality gate: a workflow, a tool config,
-# a threshold or baseline file, or an added inline suppression marker. It passes again only after a person other
-# than the author approves the pull request's head commit. A label is not enough, since any token can add one.
+# a threshold or baseline file, a PIT or JaCoCo threshold in a Gradle build file, or an added inline suppression
+# marker. It passes again only after a person other than the author gives the human-review signal (review-signal).
 #
-# Call it from a workflow that runs on pull_request, and grant pull-requests: read so it can read the reviews.
-# Make its job a required status check, or a pull request can delete the caller job and skip the check.
-# After the approving review, re-run the failed job, or also trigger the caller on pull_request_review.
+# Call it from a workflow that runs on pull_request_target. For that event GitHub runs the workflow file from the
+# base branch, not the pull request's copy. So a pull request that edits the caller workflow, for example to replace
+# the job with a same-named job that runs `true`, to empty `paths`, or to move `actions-ref`, does not change the
+# check that runs on it. Under pull_request the pull request's own copy runs, so the script fails on any event other
+# than pull_request_target. The job never checks out or runs pull request code: it reads the file list and patches
+# from the REST API.
 #
-#   tamper:
-#     permissions:
-#       contents: read
-#       pull-requests: read
-#     uses: Gorpokki/minecraft-mod-actions/.github/workflows/gate-tamper.yml@<40-char-sha> # vX.Y.Z
-#     with:
-#       actions-ref: <the same 40-char-sha>
+# The job is named "Require human review for gate changes". Its check run is "<caller job name> / Require human
+# review for gate changes"; with the caller job below it is "tamper / Require human review for gate changes".
+# Make that exact string a required status check. After an approving review, re-run the failed job. With
+# review-signal: label, the labeled event starts a new run on its own.
+#
+#   on:
+#     pull_request_target:
+#       types: [opened, synchronize, reopened, labeled, unlabeled]   # labeled, unlabeled only for review-signal: label
+#   permissions: {}
+#   jobs:
+#     tamper:
+#       permissions:
+#         contents: read
+#         pull-requests: read
+#       uses: Gorpokki/minecraft-mod-actions/.github/workflows/gate-tamper.yml@<40-char-sha> # vX.Y.Z
+#       with:
+#         actions-ref: <the same 40-char-sha>
 
 on:
   workflow_call:
@@ -28,9 +41,21 @@ on:
         type: string
         default: ubuntu-24.04
       paths:
-        description: git pathspecs of the gate files, one per line. Empty uses the defaults listed in the README.
+        description: Gate files, one per line. A directory ends in /, a glob uses *. Empty uses the defaults listed in the README.
         type: string
         default: ''
+      threshold-keys:
+        description: Extra threshold keys to watch in Gradle build files, one per line. They add to the defaults listed in the README.
+        type: string
+        default: ''
+      review-signal:
+        description: What a person other than the author does to let a gate change pass. approval (an approving review on the head commit) or label.
+        type: string
+        default: approval
+      label:
+        description: Label that lets a gate change pass when review-signal is label.
+        type: string
+        default: gate-change-reviewed
 
 permissions:
   contents: read
@@ -42,10 +67,6 @@ jobs:
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-          persist-credentials: false
       - name: Check out the composite actions
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -53,7 +74,10 @@ jobs:
           ref: ${{ inputs.actions-ref }}
           path: .mma-actions
           persist-credentials: false
-      - name: Fail gate changes without a human approval
+      - name: Fail gate changes without a human sign-off
         uses: ./.mma-actions/gate-tamper
         with:
           paths: ${{ inputs.paths }}
+          threshold-keys: ${{ inputs.threshold-keys }}
+          review-signal: ${{ inputs.review-signal }}
+          label: ${{ inputs.label }}

@@ -87,9 +87,14 @@ Set `canary: true` to add the canary job. It runs in the `code` job's container 
 
 ### Require human review for gate changes
 
-A pull request can weaken the checks it is checked by: edit a workflow or a threshold, or add a suppression comment. The gate tamper workflow fails such a pull request until a person other than its author approves its head commit. It is a separate workflow because it needs `pull-requests: read`, which `quality.yml` callers do not grant. See [`gate-tamper`](gate-tamper) for the files and markers it watches.
+A pull request can weaken the checks it is checked by: edit a workflow or a threshold, or add a suppression comment. The gate tamper workflow fails such a pull request until a person other than its author signs off on it, by default with an approving review on its head commit from a repository owner, member or collaborator. It is a separate workflow because it runs on `pull_request_target`, so the base branch's copy of the caller workflow runs and a pull request cannot edit the check away. It reads the pull request through the API and never checks out its code. See [`gate-tamper`](gate-tamper) for the files, threshold keys and markers it watches, and for the `review-signal` input.
 
 ```yaml
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+permissions: {}
+jobs:
   tamper:
     permissions:
       contents: read
@@ -99,7 +104,7 @@ A pull request can weaken the checks it is checked by: edit a workflow or a thre
       actions-ref: <the same 40-char-sha>
 ```
 
-Make its job a required status check. After the approving review, re-run the failed job.
+Make `tamper / Require human review for gate changes` a required status check. After the approving review, re-run the failed job.
 
 ### Pin by full commit SHA
 

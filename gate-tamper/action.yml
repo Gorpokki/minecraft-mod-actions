@@ -1,23 +1,38 @@
 name: Gate tamper check
-description: Fail a pull request that changes a quality gate (workflows, thresholds, tool configs, or an added suppression marker) until a person other than its author approves its head commit.
+description: Fail a pull request that changes a quality gate (workflows, thresholds, tool configs, or an added suppression marker) until a person other than its author signs off on it. Run it under pull_request_target; it reads the pull request through the API and runs none of its code.
 inputs:
   paths:
-    description: git pathspecs of the gate files, one per line. Empty uses the defaults listed in the README.
+    description: Gate files, one per line. A directory ends in /, a glob uses *. Empty uses the defaults listed in the README.
     default: ''
+  threshold-keys:
+    description: Extra threshold keys to watch in Gradle build files, one per line. They add to the defaults listed in the README.
+    default: ''
+  review-signal:
+    description: What a person other than the author does to let a gate change pass. approval or label.
+    default: approval
+  label:
+    description: Label that lets a gate change pass when review-signal is label.
+    default: gate-change-reviewed
   token:
-    description: Token that reads the pull request's reviews. It needs pull-requests read.
+    description: Token that reads the pull request's files, reviews and label events. It needs pull-requests read.
     default: ${{ github.token }}
 runs:
   using: composite
   steps:
-    - name: Check for gate changes and a human approval
+    - name: Check for gate changes and a human sign-off
       shell: bash
       env:
         PATHS: ${{ inputs.paths }}
+        THRESHOLD_KEYS: ${{ inputs.threshold-keys }}
+        REVIEW_SIGNAL: ${{ inputs.review-signal }}
+        LABEL: ${{ inputs.label }}
         GITHUB_TOKEN: ${{ inputs.token }}
       run: |
-        args=()
+        args=(--review-signal "$REVIEW_SIGNAL" --label "$LABEL")
         while IFS= read -r spec; do
           [ -z "$spec" ] || args+=(--path "$spec")
         done <<< "$PATHS"
+        while IFS= read -r key; do
+          [ -z "$key" ] || args+=(--threshold-key "$key")
+        done <<< "$THRESHOLD_KEYS"
         python3 "$GITHUB_ACTION_PATH/gate_tamper.py" "${args[@]}"
