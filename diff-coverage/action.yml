@@ -14,7 +14,7 @@ inputs:
     description: Minimum percentage of changed lines covered.
     default: '80'
   diff-cover-version:
-    description: Version of diff-cover, run with pipx.
+    description: Version of diff-cover, run with pipx, or installed with pip --user when pipx is missing.
     default: '10.6.0'
 outputs:
   passed:
@@ -34,8 +34,15 @@ runs:
         DIFF_COVER_VERSION: ${{ inputs.diff-cover-version }}
       run: |
         read -r -d '' -a roots <<< "$SRC_ROOTS" || true
+        if command -v pipx >/dev/null 2>&1; then
+          run=(pipx run --spec "diff-cover==${DIFF_COVER_VERSION}" diff-cover)
+        else
+          python3 -m pip install --user "diff-cover==${DIFF_COVER_VERSION}"
+          export PATH="$HOME/.local/bin:$PATH"
+          run=(diff-cover)
+        fi
         rc=0
-        pipx run --spec "diff-cover==${DIFF_COVER_VERSION}" diff-cover "$REPORT" \
+        "${run[@]}" "$REPORT" \
           --compare-branch="$COMPARE_BRANCH" --src-roots "${roots[@]}" --fail-under="$FAIL_UNDER" || rc=$?
         if [ "$rc" -eq 0 ]; then echo 'passed=true' >> "$GITHUB_OUTPUT"; else echo 'passed=false' >> "$GITHUB_OUTPUT"; fi
         exit "$rc"
