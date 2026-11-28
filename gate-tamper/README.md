@@ -1,11 +1,11 @@
 # gate-tamper
 
-Fails a pull request that changes a quality gate until a person other than its author signs off on it. Use it through the reusable workflow `.github/workflows/gate-tamper.yml`, called from a workflow that runs on `pull_request_target`.
+Fails a pull request that changes a quality gate until an owner, member or collaborator other than its author approves its head commit. Use it through the reusable workflow `.github/workflows/gate-tamper.yml`, called from a workflow that runs on `pull_request_target`.
 
 The check reads the pull request's file list and per-file patches from the REST API (`GET /repos/{owner}/{repo}/pulls/{number}/files`). It never checks out or runs pull request code. A gate change is one of these:
 
 - A changed, added, renamed or deleted file that matches `paths` (by its new or old name). An entry ending in `/` is a directory, an entry with `*` is a glob, any other entry is one file, all relative to the repository root. The default list is `.github/workflows/`, `.github/zizmor.yml`, `zizmor.yml`, `.qlty/` (Qlty config, plugin configs and PMD rules), `.vale.ini`, `.poutine.yml` and `.github/poutine.yml`.
-- An added or removed line with a threshold key in a Gradle build file: `build.gradle`, `build.gradle.kts` or `gradle.properties` in any directory, or any file under `gradle/`. The PIT mutation floor and the JaCoCo coverage rules live there when `quality.yml` leaves them to the caller's build. The keys are `mutationThreshold`, `mutationScore`, `coverageThreshold`, `testStrengthThreshold`, `minimum`, `maximum` and `limit`, as whole words. The `threshold-keys` input adds keys to this list. Other edits, such as a dependency bump, are not gate changes.
+- An added or removed line with a threshold key in a Gradle build file: `build.gradle`, `build.gradle.kts` or `gradle.properties` in any directory, or any file under `gradle/`. The PIT mutation floor and the JaCoCo coverage rules live there when `quality.yml` leaves them to the caller's build. The keys are `mutationThreshold`, `mutationScore`, `coverageThreshold`, `testStrengthThreshold`, `minimum`, `maximum` and `limit`, as whole words. Other edits, such as a dependency bump, are not gate changes.
 - An added line, in any file, with an inline suppression marker:
 
 | Tool | Markers |
@@ -22,25 +22,42 @@ The check reads the pull request's file list and per-file patches from the REST 
 
 poutine has no inline marker. Its skips live in `.poutine.yml`, which the default `paths` cover.
 
+## What the Gradle threshold check does not see
+
+It reads only changed lines that contain one of the keys, in `build.gradle`, `build.gradle.kts`, `gradle.properties` and files under the top-level `gradle/`. It does not see:
+
+- a value defined elsewhere and referenced by name, such as `minimum = coverageMin` where the pull request changes only `val coverageMin = 0.5` or `jacoco.min=0.5`,
+- a disabled task, such as `tasks.jacocoTestCoverageVerification { enabled = false }`,
+- exclusions, such as JaCoCo `excludes` or `classDirectories` filters and PIT `excludedClasses`,
+- convention plugins in `buildSrc/` or `build-logic/`, and scripts applied with `apply from:` outside `gradle/`.
+
+A caller covers more through the existing inputs: add those files or directories to `paths`, so any change to them needs review, and add its own property names to `threshold-keys`.
+
 ## Human-review signal
 
-The `review-signal` input selects what lets a gate change pass. A separate effort may change which signal is used.
-
-- `approval` (default): an `APPROVED` review on the head commit from a user account (`type: User`) that is not the author and whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`. On a public repository any signed-in account can approve, so an approval from a `CONTRIBUTOR` or `NONE` account does not count. A later `CHANGES_REQUESTED` or a dismissal from that reviewer cancels it, and a new push needs a new approval. After the approval, re-run the failed job.
-- `label`: the `label` label (default `gate-change-reviewed`) is on the pull request, and the last account that added it is a user account, not a bot, and not the author. The check reads this from the issue events API. The label stays on after a new push; remove it to ask for a new review.
+A gate change passes only with an `APPROVED` review on the head commit from a user account (`type: User`) that is not the author and whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`. On a public repository any signed-in account can approve, so an approval from a `CONTRIBUTOR` or `NONE` account does not count. The review carries the commit it approved, so a new push needs a new approval. A later `CHANGES_REQUESTED` or a dismissal from that reviewer cancels it. After the approval, re-run the failed job. A separate effort may change which signal is used.
 
 ## Caller wiring
 
-Trigger the caller on `pull_request_target` with types `opened`, `synchronize` and `reopened`, plus `labeled` and `unlabeled` for the `label` signal. Grant `contents: read` and `pull-requests: read`. The script fails on any other event.
+Trigger the caller on `pull_request_target` with types `opened`, `synchronize` and `reopened`. Grant `contents: read` and `pull-requests: read`. The script fails on any other event.
 
-For `pull_request_target`, GitHub runs the workflow file from the base branch. A pull request that edits the caller workflow, for example to replace the job with a same-named job that runs `true`, to empty `paths` or to move `actions-ref`, does not change the check that runs on it. Under `pull_request` it would.
+For `pull_request_target`, GitHub runs the workflow file from the base branch, so an edit to the caller workflow in the pull request, for example one that empties `paths` or moves `actions-ref`, does not change the run on it. Under `pull_request` it would.
 
-The job is named `Require human review for gate changes`. Its check run is `<caller job name> / Require human review for gate changes`, for example `tamper / Require human review for gate changes`. Make that exact string a required status check.
+The job is named `Require human review for gate changes`. Its check run is `<caller job name> / Require human review for gate changes`, for example `tamper / Require human review for gate changes`. A passing check of that name is not proof on its own: a pull request can add a new workflow file with a job that reports the same name from the same GitHub Actions app. The repository's merge tool, outside this repository, must verify which workflow run produced the required check. A server-side ruleset "required workflow" can enforce it instead, but rulesets with required workflows exist only on GitHub Enterprise Cloud.
+
+zizmor's `dangerous-triggers` audit reports every `pull_request_target` workflow, so the `quality.yml` workflow scan fails on the caller file. Ignore that audit for the caller file only, with the reason, in the caller's `.github/zizmor.yml`:
+
+```yaml
+rules:
+  dangerous-triggers:
+    ignore:
+      # gate-tamper runs on pull_request_target so the base branch's workflow file runs. It reads the pull request
+      # only through the API and never checks out or runs its code.
+      - gate-tamper.yml
+```
 
 | Input | Default | Meaning |
 |---|---|---|
 | `paths` | empty | Gate files, directories (`dir/`) or globs, one per line. Empty uses the default list |
 | `threshold-keys` | empty | Extra threshold keys for Gradle build files, one per line. They add to the default keys |
-| `review-signal` | `approval` | `approval` or `label` |
-| `label` | `gate-change-reviewed` | Label for the `label` signal |
-| `token` | `github.token` | Token that reads the files, reviews and label events. It needs `pull-requests: read` |
+| `token` | `github.token` | Token that reads the files and reviews. It needs `pull-requests: read` |

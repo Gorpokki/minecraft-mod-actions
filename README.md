@@ -87,7 +87,7 @@ Set `canary: true` to add the canary job. It runs in the `code` job's container 
 
 ### Require human review for gate changes
 
-A pull request can weaken the checks it is checked by: edit a workflow or a threshold, or add a suppression comment. The gate tamper workflow fails such a pull request until a person other than its author signs off on it, by default with an approving review on its head commit from a repository owner, member or collaborator. It is a separate workflow because it runs on `pull_request_target`, so the base branch's copy of the caller workflow runs and a pull request cannot edit the check away. It reads the pull request through the API and never checks out its code. See [`gate-tamper`](gate-tamper) for the files, threshold keys and markers it watches, and for the `review-signal` input.
+A pull request can weaken the checks it is checked by: edit a workflow or a threshold, or add a suppression comment. The gate tamper workflow fails such a pull request until a repository owner, member or collaborator other than its author approves its head commit. It is a separate workflow because it runs on `pull_request_target`, so the base branch's copy of the caller workflow runs, not the pull request's copy. It reads the pull request through the API and never checks out its code. See [`gate-tamper`](gate-tamper) for the files, threshold keys and markers it watches, and for what the threshold check does not see.
 
 ```yaml
 on:
@@ -105,6 +105,10 @@ jobs:
 ```
 
 Make `tamper / Require human review for gate changes` a required status check. After the approving review, re-run the failed job.
+
+A passing check of that name is not proof on its own. A pull request can add a new workflow file with a job that reports the same check name from the same GitHub Actions app. Your merge tool must verify which workflow run produced the required check. A ruleset "required workflow" can enforce this on the server, but only on GitHub Enterprise Cloud.
+
+zizmor, which `quality.yml` runs on your workflows, reports the `pull_request_target` trigger as `dangerous-triggers`. Add a reasoned ignore for that one caller file to your `.github/zizmor.yml`, as shown in [`gate-tamper`](gate-tamper#caller-wiring). The trigger is safe here because the job reads the pull request only through the API and never checks out its code.
 
 ### Pin by full commit SHA
 

@@ -8,15 +8,13 @@ code. A gate change is one of these:
 - an added line that carries a suppression marker from MARKERS,
 - a file whose patch the API leaves out or cuts short, or a file list the API cuts short, since neither can be read.
 
-With a gate change, the pull request passes only with the human-review signal that --review-signal selects:
-- approval: an APPROVED review on its head commit from a user account that is not the author and is an OWNER,
-  MEMBER or COLLABORATOR of the repository.
-- label: the --label label on the pull request, last added by a user account that is not the author.
+With a gate change, the pull request passes only with an APPROVED review on its head commit from a user account that
+is not the author and is an OWNER, MEMBER or COLLABORATOR of the repository.
 
 The pull request comes from the pull_request_target event payload at GITHUB_EVENT_PATH. The token in GITHUB_TOKEN
 needs pull-requests: read.
 
-Usage: gate_tamper.py [--path PATH ...] [--threshold-key KEY ...] [--review-signal approval|label] [--label NAME]
+Usage: gate_tamper.py [--path PATH ...] [--threshold-key KEY ...]
 """
 import argparse
 import fnmatch
@@ -123,25 +121,11 @@ def approver(reviews, author, head_sha):
                  and review.get('author_association') in TRUSTED), '')
 
 
-def labeler(events, author, label):
-    """Login of the user, not the author, who last added the label while it is still on. Empty when none."""
-    who = ''
-    for event in events:
-        if (event.get('label') or {}).get('name') != label:
-            continue
-        actor = event.get('actor') or {}
-        added = event.get('event') == 'labeled' and actor.get('type') == 'User' and actor.get('login') != author
-        who = actor['login'] if added else ''
-    return who
-
-
 def main(argv, fetch=fetch_pages):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--path', action='append', default=[], help='gate file, directory or glob; repeatable')
     parser.add_argument('--threshold-key', action='append', default=[],
                         help='extra threshold key for Gradle build files; repeatable')
-    parser.add_argument('--review-signal', choices=('approval', 'label'), default='approval')
-    parser.add_argument('--label', default='gate-change-reviewed', help='label for --review-signal label')
     args = parser.parse_args(argv)
     if os.environ.get('GITHUB_EVENT_NAME') != 'pull_request_target':
         print('gate tamper check: run this from a workflow triggered by pull_request_target. Under any other '
@@ -159,20 +143,14 @@ def main(argv, fetch=fetch_pages):
         print('gate tamper check: pass, no gate change')
         return 0
     print('\n'.join(changes))
-    author = pull['user']['login']
-    if args.review_signal == 'approval':
-        who = approver(fetch(api, token, f'/repos/{repo}/pulls/{number}/reviews'), author, pull['head']['sha'])
-        passed, needed = (f'{who} approved the head commit',
-                          'an approving review on its head commit from a repository owner, member or collaborator '
-                          'other than its author. After that review, re-run this job')
-    else:
-        who = labeler(fetch(api, token, f'/repos/{repo}/issues/{number}/events'), author, args.label)
-        passed, needed = (f'{who} added the {args.label} label',
-                          f'the {args.label} label, added by a person other than its author')
+    reviews = fetch(api, token, f'/repos/{repo}/pulls/{number}/reviews')
+    who = approver(reviews, pull['user']['login'], pull['head']['sha'])
     if who:
-        print(f'gate tamper check: pass, {passed}')
+        print(f'gate tamper check: pass, {who} approved the head commit')
         return 0
-    print(f'gate tamper check: this pull request changes a quality gate. It needs {needed}.')
+    print('gate tamper check: this pull request changes a quality gate. It needs an approving review on its head '
+          'commit from a repository owner, member or collaborator other than its author. After that review, re-run '
+          'this job.')
     return 1
 
 

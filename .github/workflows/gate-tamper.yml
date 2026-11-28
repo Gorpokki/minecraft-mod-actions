@@ -2,23 +2,30 @@ name: Gate tamper check
 
 # Reusable check for pull requests. It fails when a pull request changes a quality gate: a workflow, a tool config,
 # a threshold or baseline file, a PIT or JaCoCo threshold in a Gradle build file, or an added inline suppression
-# marker. It passes again only after a person other than the author gives the human-review signal (review-signal).
+# marker. It passes again only after an owner, member or collaborator other than the author approves the pull
+# request's head commit. A later push needs a new approval.
 #
 # Call it from a workflow that runs on pull_request_target. For that event GitHub runs the workflow file from the
-# base branch, not the pull request's copy. So a pull request that edits the caller workflow, for example to replace
-# the job with a same-named job that runs `true`, to empty `paths`, or to move `actions-ref`, does not change the
-# check that runs on it. Under pull_request the pull request's own copy runs, so the script fails on any event other
-# than pull_request_target. The job never checks out or runs pull request code: it reads the file list and patches
+# base branch, so an edit to the caller workflow in the pull request does not change this run. The script fails on
+# any other event. The job never checks out or runs pull request code: it reads the file list, patches and reviews
 # from the REST API.
+#
+# A passing check of this name is not proof on its own. A pull request can add a new workflow file with a job that
+# reports the same check name from the same GitHub Actions app. The repository's merge tool, outside this repository,
+# must verify which workflow run produced the required check. A server-side ruleset "required workflow" can enforce
+# it instead, but only on GitHub Enterprise Cloud.
 #
 # The job is named "Require human review for gate changes". Its check run is "<caller job name> / Require human
 # review for gate changes"; with the caller job below it is "tamper / Require human review for gate changes".
-# Make that exact string a required status check. After an approving review, re-run the failed job. With
-# review-signal: label, the labeled event starts a new run on its own.
+# After an approving review, re-run the failed job.
+#
+# zizmor's dangerous-triggers audit reports the caller's pull_request_target trigger. Ignore it for that one file in
+# the caller's .github/zizmor.yml, with the reason: the job reads the pull request only through the API and never
+# checks out its code. See the README.
 #
 #   on:
 #     pull_request_target:
-#       types: [opened, synchronize, reopened, labeled, unlabeled]   # labeled, unlabeled only for review-signal: label
+#       types: [opened, synchronize, reopened]
 #   permissions: {}
 #   jobs:
 #     tamper:
@@ -48,14 +55,6 @@ on:
         description: Extra threshold keys to watch in Gradle build files, one per line. They add to the defaults listed in the README.
         type: string
         default: ''
-      review-signal:
-        description: What a person other than the author does to let a gate change pass. approval (an approving review on the head commit) or label.
-        type: string
-        default: approval
-      label:
-        description: Label that lets a gate change pass when review-signal is label.
-        type: string
-        default: gate-change-reviewed
 
 permissions:
   contents: read
@@ -74,10 +73,8 @@ jobs:
           ref: ${{ inputs.actions-ref }}
           path: .mma-actions
           persist-credentials: false
-      - name: Fail gate changes without a human sign-off
+      - name: Fail gate changes without a human approval
         uses: ./.mma-actions/gate-tamper
         with:
           paths: ${{ inputs.paths }}
           threshold-keys: ${{ inputs.threshold-keys }}
-          review-signal: ${{ inputs.review-signal }}
-          label: ${{ inputs.label }}

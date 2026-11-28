@@ -9,17 +9,17 @@ from unittest import mock
 import gate_tamper
 
 HEAD = 'h' * 40
-FILES, REVIEWS, EVENTS = '/repos/o/r/pulls/7/files', '/repos/o/r/pulls/7/reviews', '/repos/o/r/issues/7/events'
+FILES, REVIEWS = '/repos/o/r/pulls/7/files', '/repos/o/r/pulls/7/reviews'
 
 
 class GateTamperTest(unittest.TestCase):
-    """Runs main() against fake REST responses shaped like GitHub's pull request files, reviews and issue events."""
+    """Runs main() against fake REST responses shaped like GitHub's pull request files and reviews."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.event = os.path.join(tmp.name, 'event.json')
-        self.api = {FILES: [], REVIEWS: [], EVENTS: []}
+        self.api = {FILES: [], REVIEWS: []}
         self.calls = []
         self.changed_files = None
 
@@ -53,9 +53,6 @@ class GateTamperTest(unittest.TestCase):
     def review(self, login='bob', state='APPROVED', sha=HEAD, kind='User', association='MEMBER'):
         self.api[REVIEWS].append({'user': {'login': login, 'type': kind}, 'state': state, 'commit_id': sha,
                                   'author_association': association})
-
-    def label_event(self, action='labeled', login='bob', kind='User', name='gate-change-reviewed'):
-        self.api[EVENTS].append({'event': action, 'actor': {'login': login, 'type': kind}, 'label': {'name': name}})
 
     def workflow_change(self):
         self.change('.github/workflows/quality.yml', added=['name: q2'], removed=['name: q'])
@@ -284,50 +281,6 @@ class GateTamperTest(unittest.TestCase):
         self.assertEqual(1, code, out)
         self.assertIn('config/thresholds.toml: changed gate file', out)
         self.assertNotIn('quality.yml', out)
-
-    def test_label_signal_passes_with_a_label_from_another_person(self):
-        self.workflow_change()
-        self.label_event()
-        code, out = self.gate('--review-signal', 'label')
-        self.assertEqual(0, code, out)
-        self.assertIn('bob added the gate-change-reviewed label', out)
-        self.assertEqual([FILES, EVENTS], self.paths_read())
-
-    def test_label_signal_ignores_approvals(self):
-        self.workflow_change()
-        self.review()
-        code, out = self.gate('--review-signal', 'label')
-        self.assertEqual(1, code, out)
-
-    def test_label_from_the_author_or_a_bot_fails(self):
-        for login, kind in (('alice', 'User'), ('helper[bot]', 'Bot')):
-            with self.subTest(login):
-                self.setUp()
-                self.workflow_change()
-                self.label_event(login=login, kind=kind)
-                self.assertEqual(1, self.gate('--review-signal', 'label')[0])
-
-    def test_removed_label_fails(self):
-        self.workflow_change()
-        self.label_event()
-        self.label_event(action='unlabeled')
-        code, out = self.gate('--review-signal', 'label')
-        self.assertEqual(1, code, out)
-
-    def test_label_added_again_by_the_author_fails(self):
-        self.workflow_change()
-        self.label_event()
-        self.label_event(action='unlabeled', login='alice')
-        self.label_event(login='alice')
-        code, out = self.gate('--review-signal', 'label')
-        self.assertEqual(1, code, out)
-
-    def test_custom_label_name(self):
-        self.workflow_change()
-        self.label_event(name='gate-change-reviewed')
-        self.assertEqual(1, self.gate('--review-signal', 'label', '--label', 'gate-ok')[0])
-        self.label_event(name='gate-ok')
-        self.assertEqual(0, self.gate('--review-signal', 'label', '--label', 'gate-ok')[0])
 
 
 class ApproverTest(unittest.TestCase):
