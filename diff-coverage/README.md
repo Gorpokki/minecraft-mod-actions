@@ -10,7 +10,7 @@ Run your tests with coverage first, in the same job, on a checkout with `fetch-d
 | `compare-branch` | required | Branch to diff against, such as `origin/main` |
 | `src-roots` | `src/main/java` | Source roots, space or line separated |
 | `fail-under` | `80` | Minimum percent of changed lines covered |
-| `diff-cover-version` | `10.6.0` | Run with `pipx` |
+| `diff-cover-version` | `10.6.0` | Run with `pipx`, or `pip --user` when pipx is missing |
 
 Output: `passed` (`true` or `false`).
 
