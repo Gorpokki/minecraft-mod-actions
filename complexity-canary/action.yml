@@ -1,7 +1,7 @@
 name: Complexity canary
 description: Pass only when the complexity ratchet fails on a planted fixture above the given limits. Proves the gate, with this configuration, can still fail.
-# Check this repository out at .mma-actions in an otherwise empty workspace. The canary makes the workspace root a
-# new git repository that holds only the fixture, and runs ./.mma-actions/complexity-ratchet on it.
+# Check this repository out at .mma-actions in an otherwise empty workspace; the canary fails on any other entry.
+# It makes the workspace root a new git repository that holds only the fixture, and runs ./.mma-actions/complexity-ratchet on it.
 inputs:
   ccn-max:
     description: Maximum cyclomatic complexity, as given to the complexity ratchet.
@@ -15,9 +15,6 @@ inputs:
   extensions:
     description: File extensions the complexity ratchet checks, separated by spaces, or *. The fixture uses one of them.
     default: '.py .js .cjs .cs .java'
-  lizard-version:
-    description: Version of the lizard package the complexity ratchet installs.
-    default: '1.24.1'
 runs:
   using: composite
   steps:
@@ -43,7 +40,6 @@ runs:
         cognitive-max: ${{ inputs.cognitive-max }}
         pathspec: ${{ inputs.pathspec }}
         extensions: ${{ inputs.extensions }}
-        lizard-version: ${{ inputs.lizard-version }}
     - name: Run the complexity gate on the changed functions
       id: changed
       continue-on-error: true
@@ -53,7 +49,6 @@ runs:
         cognitive-max: ${{ inputs.cognitive-max }}
         pathspec: ${{ inputs.pathspec }}
         extensions: ${{ inputs.extensions }}
-        lizard-version: ${{ inputs.lizard-version }}
         base: ${{ steps.plant.outputs.root }}
     - name: Pass only when both gate runs failed on the fixture
       shell: bash

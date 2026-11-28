@@ -60,7 +60,7 @@ class Composite:
 
 
 class CanaryTest(unittest.TestCase):
-    def canary(self, inputs=None, break_ratchet=None):
+    def canary(self, inputs=None, break_ratchet=None, leftover=None):
         """Run the canary in a workspace like the canary job's: this repository at .mma-actions, nothing else."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -69,6 +69,8 @@ class CanaryTest(unittest.TestCase):
         for action in ('complexity-canary', 'complexity-ratchet'):
             shutil.copytree(REPO / action, workspace / '.mma-actions' / action,
                             ignore=shutil.ignore_patterns('__pycache__'))
+        if leftover:
+            Path(workspace, leftover).write_text('class Leftover {}\n', encoding='utf-8')
         if break_ratchet:
             action_yml = workspace / '.mma-actions' / 'complexity-ratchet' / 'action.yml'
             text = action_yml.read_text(encoding='utf-8')
@@ -84,8 +86,8 @@ class CanaryTest(unittest.TestCase):
         self.assertEqual(outcome, 'success', log)
         return log
 
-    def assertFails(self, inputs=None, break_ratchet=None):
-        outcome, log = self.canary(inputs, break_ratchet)
+    def assertFails(self, inputs=None, break_ratchet=None, leftover=None):
+        outcome, log = self.canary(inputs, break_ratchet, leftover)
         self.assertEqual(outcome, 'failure', log)
         return log
 
@@ -118,6 +120,11 @@ class CanaryTest(unittest.TestCase):
     def test_extension_without_fixture_fails_loudly(self):
         log = self.assertFails({'pathspec': '*.kt', 'extensions': '.kt'})
         self.assertIn('No fixture can be planted', log)
+
+    def test_leftover_workspace_fails_loudly(self):
+        log = self.assertFails(leftover='Leftover.java')
+        self.assertIn('also holds Leftover.java', log)
+        self.assertNotIn('canary: planted', log)
 
     def test_dropped_pathspec_wiring_fails_canary(self):
         log = self.assertFails({'pathspec': 'src/*.py', 'extensions': '.py'},

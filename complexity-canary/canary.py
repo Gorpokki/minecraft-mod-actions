@@ -3,7 +3,8 @@
 
 `plant` makes the current folder a new git repository: an empty root commit, then one commit that adds one
 function with max(ccn-max, cognitive-max) + 1 flat `if` statements, so it is above both limits. The file sits at
-a path the pathspecs select and has one of the extensions. It writes `root` and `path` to GITHUB_OUTPUT.
+a path the pathspecs select and has one of the extensions. It writes `root` to GITHUB_OUTPUT.
+It fails when the folder holds anything other than `.mma-actions`, such as a checkout left on a reused runner.
 
 `check` takes the outcome and findings of each complexity-ratchet run on that repository and exits 1 unless
 every run failed with a CCN and a cognitive finding, which is two findings for the one fixture function.
@@ -74,6 +75,11 @@ def plant(args):
     pathspecs = [line for line in args.pathspec.splitlines() if line] or ['*.java']
     exts = args.extensions.split()
     hosts = list(FIXTURES) if not exts or '*' in exts else [e for e in exts if e in FIXTURES]
+    others = sorted(entry.name for entry in Path('.').iterdir() if entry.name != '.mma-actions')
+    if others:
+        print(f"::error::The canary needs a workspace that holds only .mma-actions, but it also holds {', '.join(others)}. "
+              'Run the canary in its own job on a clean workspace.')
+        return 1
     git('init', '-q')
     git(*IDENTITY, 'commit', '-q', '--allow-empty', '-m', 'root')
     root = git('rev-parse', 'HEAD').strip()
@@ -86,7 +92,7 @@ def plant(args):
     git(*IDENTITY, 'commit', '-q', '-m', 'canary')
     print(f'canary: planted {path}')
     with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
-        out.write(f'root={root}\npath={path}\n')
+        out.write(f'root={root}\n')
     return 0
 
 

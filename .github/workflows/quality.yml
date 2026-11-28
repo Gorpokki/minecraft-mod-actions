@@ -305,7 +305,8 @@ jobs:
     container:
       image: python:3.11.17-trixie@sha256:50cfccc707e8721201ee018bfd7f6a85d8eacf49c4f9f75833a2aba09a10411f
     steps:
-      # This repository at actions-ref. The canary makes the workspace root a new repository that holds only its fixture.
+      # This repository at actions-ref. The canary makes the workspace root a new repository that holds only its fixture,
+      # and fails when the workspace holds anything else, such as a checkout left on a reused self-hosted runner.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: Gorpokki/minecraft-mod-actions
