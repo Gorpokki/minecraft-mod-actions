@@ -61,9 +61,7 @@ Set `java: false` when the repository has no Gradle build, and `prose: false` wh
 
 ### Prove the gate can still fail
 
-Set `canary: true` to add the canary job. It checks out this repository at `actions-ref` and runs the complexity gate on a planted fixture in `test-fixtures/complexity-canary/`. The fixture has one method above the CCN limit. The job passes only when the gate step fails and reports at least one finding. A gate that passes, is skipped, or fails before it scores the fixture fails the job. The default is `false`, so a caller that does not set it runs as before. This repository's own CI runs the same job on every pull request.
-
-Nothing scores `test-fixtures/`. The canary job is its only reader, and the `code` job checks out this repository after its scans, so a caller's Qlty and poutine runs never see it.
+Set `canary: true` to add the canary job. It runs the [complexity-canary](complexity-canary) action at `actions-ref` with your `ccn-max`, `cognitive-max`, `pathspec` and `extensions`. The action plants a function above both limits in a temporary git repository, at a path your pathspecs and extensions select, and passes only when the complexity gate fails on it with a CCN and a cognitive finding. A gate that passes, crashes, or drops a metric fails the job. So does a configuration where no fixture can be placed. The fixture never enters your workspace, so nothing else scores it. The default is `false`, so a caller that does not set it runs as before. This repository's own CI runs the same action with the default limits on every pull request.
 
 ### Pin by full commit SHA
 

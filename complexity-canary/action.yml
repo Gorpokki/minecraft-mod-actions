@@ -1,0 +1,36 @@
+name: Complexity canary
+description: Pass only when the complexity ratchet fails on a planted fixture above the given limits. Proves the gate, with this configuration, can still fail.
+inputs:
+  ccn-max:
+    description: Maximum cyclomatic complexity, as given to the complexity ratchet.
+    default: '10'
+  cognitive-max:
+    description: Maximum cognitive complexity, as given to the complexity ratchet.
+    default: '15'
+  pathspec:
+    description: git pathspecs of the files the complexity ratchet checks, one per line. The fixture is planted at a path they select.
+    default: '*.java'
+  extensions:
+    description: File extensions the complexity ratchet checks, separated by spaces, or *. The fixture uses one of them.
+    default: '.py .js .cjs .cs .java'
+  lizard-version:
+    description: Version of the lizard package to install with pip.
+    default: '1.24.1'
+runs:
+  using: composite
+  steps:
+    - name: Install lizard
+      shell: bash
+      env:
+        LIZARD_VERSION: ${{ inputs.lizard-version }}
+      run: python3 -m pip install --quiet "lizard==${LIZARD_VERSION}"
+    - name: Pass only when the gate fails on the planted fixture
+      shell: bash
+      env:
+        CCN_MAX: ${{ inputs.ccn-max }}
+        COGNITIVE_MAX: ${{ inputs.cognitive-max }}
+        PATHSPEC: ${{ inputs.pathspec }}
+        EXTENSIONS: ${{ inputs.extensions }}
+      run: >-
+        python3 "$GITHUB_ACTION_PATH/canary.py" --ccn-max "$CCN_MAX" --cognitive-max "$COGNITIVE_MAX"
+        --pathspec "$PATHSPEC" --extensions "$EXTENSIONS"
