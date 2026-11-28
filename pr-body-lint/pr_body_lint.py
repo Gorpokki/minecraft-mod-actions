@@ -112,8 +112,8 @@ def code_quality_problems(body, changed_files, extensions):
     code_files = [path for path in changed_files() if is_code_file(path, extensions)]
     if not code_files:
         return []
-    return [f'The pull request changes {len(code_files)} code file(s), for example {code_files[0]}, '
-            'but the body has no "Code quality:" line with numbers.']
+    return [(f'The pull request changes {len(code_files)} code file(s), for example {code_files[0]}, '
+             'but the body has no "Code quality:" line with numbers.')]
 
 
 def check(body, changed_files, extensions):

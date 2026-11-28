@@ -83,7 +83,8 @@ These actions download and run the tools below. The table is a convenience, not 
 | JaCoCo | your Gradle build | Eclipse Public License 2.0 |
 | Vale, `vale-cli/vale-action` | `quality.yml` | MIT |
 | actionlint | `ci.yml` | MIT |
-| `actions/checkout`, `actions/setup-java` | `quality.yml` | MIT |
+| `actions/checkout` | `quality.yml`, `pr-body-lint.yml` | MIT |
+| `actions/setup-java` | `quality.yml` | MIT |
 | `gradle/actions/setup-gradle` | `quality.yml` | MIT, with a proprietary vendored caching component. See its `LICENSE` |
 | NeoForge (if your `start-command` installs it) | `server-boot` | LGPL-2.1 |
 
