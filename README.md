@@ -45,6 +45,8 @@ Your repository supplies the configs the jobs read: `.qlty/qlty.toml` and `.qlty
 
 Set `changed-lines-only: true` to gate only changed lines, for example on a pull request that merges upstream code. Vale prose checks every Markdown file in both modes.
 
+In that mode zizmor (`workflows` job) and poutine (`code` job) still scan every workflow file, write SARIF, and pass it to [`sarif-changed-lines`](sarif-changed-lines) with the pull request's base branch. A finding fails the job when its lines overlap a line the pull request changed. A finding on an unchanged line is not reported, so findings in a workflow file the pull request does not touch never fail it. poutine reports a finding that has no line on line 1 of its file, so that finding fails only when line 1 changes. With the default `false`, both scans fail on any finding in the repository, as before.
+
 ### Pull requests that sync upstream code
 
 Set `sync-paths` to the directories that hold code copied from upstream, one git pathspec per line:
