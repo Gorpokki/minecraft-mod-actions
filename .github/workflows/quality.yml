@@ -6,6 +6,11 @@ name: Quality checks
 # By default every check fails on any finding in the whole repository. Set changed-lines-only to gate only the
 # lines a pull request changes, for example on a pull request that merges code from upstream. Vale prose always checks every Markdown file.
 # In that mode zizmor and poutine still scan every workflow file, and fail only on findings that overlap a changed line.
+# workflow-scan-scope sets how the workflow-file scans gate: changed or whole. Empty, the default, follows
+# changed-lines-only. With whole, zizmor, poutine and the Qlty actionlint plugin fail on any finding in any workflow
+# file, also when changed-lines-only is true; the other Qlty lint, smells and complexity checks still follow
+# changed-lines-only. whole needs the actionlint plugin in .qlty/qlty.toml. Any other value fails the code and
+# workflows jobs.
 # skip-overridden-rules lists the Qlty rules that are ignored on @Override methods (default qlty:function-parameters).
 #
 # Jobs: code (Qlty lint and smells, complexity ratchet, poutine), workflows (zizmor), java (tests, coverage,
@@ -64,6 +69,10 @@ on:
         description: Gate only the lines a pull request changes.
         type: boolean
         default: false
+      workflow-scan-scope:
+        description: How actionlint, zizmor and poutine gate workflow files. whole fails on any finding in any workflow file, also with changed-lines-only. changed, or empty, follows changed-lines-only.
+        type: string
+        default: ''
       java-version:
         description: Java version for the java job.
         type: string
@@ -131,6 +140,8 @@ permissions:
 env:
   BASE: ${{ format('origin/{0}', github.base_ref) }}
   CHANGED_LINES_ONLY: ${{ inputs.changed-lines-only }}
+  WORKFLOW_SCAN_SCOPE: ${{ inputs.workflow-scan-scope }}
+  WORKFLOW_SCAN_CHANGED_LINES: ${{ inputs.changed-lines-only && inputs.workflow-scan-scope != 'whole' }}
 
 jobs:
   code:
@@ -152,6 +163,12 @@ jobs:
           persist-credentials: false
       - name: Trust the workspace for git
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Check the workflow-scan-scope input
+        run: |
+          case "$WORKFLOW_SCAN_SCOPE" in
+            '' | changed | whole) ;;
+            *) echo "::error::workflow-scan-scope must be changed, whole or empty, not '$WORKFLOW_SCAN_SCOPE'"; exit 1 ;;
+          esac
       - name: Install Qlty CLI 0.652.0 and poutine 1.1.6
         run: |
           cd "$RUNNER_TEMP"
@@ -171,6 +188,10 @@ jobs:
           else
             qlty check --all --no-formatters --no-progress --fail-level "$QLTY_FAIL_LEVEL"
           fi
+      # The lint step above checks only changed lines here, so run the actionlint plugin again on every file.
+      - name: Lint whole workflow files with the Qlty actionlint plugin
+        if: ${{ !cancelled() && inputs.changed-lines-only && inputs.workflow-scan-scope == 'whole' }}
+        run: qlty check --all --filter actionlint --no-formatters --no-progress --fail-level "$QLTY_FAIL_LEVEL"
       # `qlty smells` exits 0 either way. The sarif-changed-lines action decides what fails.
       - name: Collect Qlty code smells
         if: ${{ !cancelled() }}
@@ -180,11 +201,11 @@ jobs:
           else
             qlty smells --all --sarif --quiet --no-snippets > "$RUNNER_TEMP/smells.sarif"
           fi
-      # In changed-lines mode poutine writes SARIF and exits 0. The poutine gate below decides what fails.
+      # When it gates changed lines, poutine writes SARIF and exits 0. The poutine gate below decides what fails.
       - name: Check workflows for supply-chain risks
         if: ${{ !cancelled() }}
         run: |
-          if [ "$CHANGED_LINES_ONLY" = true ]; then
+          if [ "$WORKFLOW_SCAN_CHANGED_LINES" = true ]; then
             poutine analyze_local . --quiet --format sarif > "$RUNNER_TEMP/poutine.sarif"
           else
             poutine analyze_local . --quiet --fail-on-violation
@@ -206,7 +227,7 @@ jobs:
           base: ${{ inputs.changed-lines-only && env.BASE || '' }}
           skip-overridden-rules: ${{ inputs.skip-overridden-rules }}
       - name: Fail on poutine findings on changed lines
-        if: ${{ !cancelled() && inputs.changed-lines-only }}
+        if: ${{ !cancelled() && inputs.changed-lines-only && inputs.workflow-scan-scope != 'whole' }}
         uses: ./.mma-actions/sarif-changed-lines
         with:
           sarif-file: ${{ runner.temp }}/poutine.sarif
@@ -238,8 +259,14 @@ jobs:
           persist-credentials: false
       - name: Trust the workspace for git
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Check the workflow-scan-scope input
+        run: |
+          case "$WORKFLOW_SCAN_SCOPE" in
+            '' | changed | whole) ;;
+            *) echo "::error::workflow-scan-scope must be changed, whole or empty, not '$WORKFLOW_SCAN_SCOPE'"; exit 1 ;;
+          esac
       - name: Scan whole workflow files with zizmor
-        if: ${{ !inputs.changed-lines-only }}
+        if: ${{ !inputs.changed-lines-only || inputs.workflow-scan-scope == 'whole' }}
         uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
         with:
           inputs: .github/workflows
@@ -248,7 +275,7 @@ jobs:
           advanced-security: 'false'
           annotations: 'true'
       - name: Install zizmor 1.30.1
-        if: ${{ inputs.changed-lines-only }}
+        if: ${{ inputs.changed-lines-only && inputs.workflow-scan-scope != 'whole' }}
         run: |
           cd "$RUNNER_TEMP"
           curl -fsSLo zizmor.tar.gz https://github.com/zizmorcore/zizmor/releases/download/v1.30.1/zizmor-x86_64-unknown-linux-gnu.tar.gz
@@ -258,11 +285,11 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       # The same zizmor options as the step above, with SARIF output. zizmor exits 0 on findings in SARIF format.
       - name: Collect zizmor findings
-        if: ${{ inputs.changed-lines-only }}
+        if: ${{ inputs.changed-lines-only && inputs.workflow-scan-scope != 'whole' }}
         run: zizmor --persona=regular --collect=default --no-online-audits --color=never --format=sarif -- .github/workflows > "$RUNNER_TEMP/zizmor.sarif"
       # Checked out after the scan, so zizmor never sees these files.
       - name: Check out the composite actions
-        if: ${{ inputs.changed-lines-only }}
+        if: ${{ inputs.changed-lines-only && inputs.workflow-scan-scope != 'whole' }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: Gorpokki/minecraft-mod-actions
@@ -270,7 +297,7 @@ jobs:
           path: .mma-actions
           persist-credentials: false
       - name: Fail on zizmor findings on changed lines
-        if: ${{ inputs.changed-lines-only }}
+        if: ${{ inputs.changed-lines-only && inputs.workflow-scan-scope != 'whole' }}
         uses: ./.mma-actions/sarif-changed-lines
         with:
           sarif-file: ${{ runner.temp }}/zizmor.sarif

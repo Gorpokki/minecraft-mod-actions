@@ -1,5 +1,7 @@
 """Run the zizmor and poutine steps of quality.yml on a planted pull request, in both changed-lines modes.
 
+Each mode also runs with each workflow-scan-scope value.
+
 The base branch holds a workflow with findings. Each test adds one commit on top and runs the steps of the
 workflows job and the poutine steps of the code job as GitHub Actions would: `if:` conditions, `run` steps in bash,
 the sarif-changed-lines action from this repository. The zizmor-action step runs zizmor from pip with the arguments
@@ -16,9 +18,11 @@ from pathlib import Path
 import yaml
 
 REPO = Path(__file__).resolve().parent.parent
-JOBS = yaml.safe_load((REPO / '.github/workflows/quality.yml').read_text(encoding='utf-8'))['jobs']
+WORKFLOW = yaml.safe_load((REPO / '.github/workflows/quality.yml').read_text(encoding='utf-8'))
+JOBS = WORKFLOW['jobs']
 # The steps of each job that scan workflows. The other code job steps have their own tests.
-SCANS = {'workflows': None, 'code': ('Trust the workspace for git', 'Check workflows for supply-chain risks',
+SCANS = {'workflows': None, 'code': ('Trust the workspace for git', 'Check the workflow-scan-scope input',
+                                     'Check workflows for supply-chain risks',
                                      'Check out the composite actions',
                                      'Fail on poutine findings on changed lines')}
 # zizmor-action installs zizmor from its PyPI wheel. The CI job installs the same version with pip.
@@ -39,9 +43,18 @@ def term(text, context):
     text = text.strip()
     if text.startswith('!'):
         return not truthy(term(text[1:], context))
-    if text == "''":
-        return ''
+    for operator, equal in (('!=', False), ('==', True)):
+        if operator in text:
+            left, right = (term(side, context) for side in text.split(operator))
+            return (left == right) == equal
+    if text.startswith("'") and text.endswith("'"):
+        return text[1:-1]
     return context[text]
+
+
+def as_env(value):
+    """An expression result as GitHub writes it into an environment variable."""
+    return str(value).lower() if isinstance(value, bool) else str(value)
 
 
 def truthy(value):
@@ -74,6 +87,13 @@ def runs(step, passed, context):
     if not passed and 'cancelled()' not in condition:
         return False
     return not condition or truthy(resolve(condition, context))
+
+
+def workflow_env(context, base):
+    """The workflow-level env of quality.yml for one call."""
+    # BASE uses format(), which this evaluator does not know; the test passes the base branch itself.
+    env = {k: as_env(resolve(v, context)) for k, v in WORKFLOW['env'].items() if k != 'BASE'}
+    return {**env, 'BASE': base}
 
 
 class Runner:
@@ -115,13 +135,13 @@ class Runner:
         context.update({f'inputs.{k}': str(v) for k, v in inputs.items()})
         return self.shell(step['run'], {k: str(resolve(v, context)) for k, v in step['env'].items()}, local)
 
-    def job(self, name, changed_lines_only, base, steps=None):
+    def job(self, name, changed_lines_only, base, steps=None, scope=''):
         """Run the named steps of a job; return True when the job passes."""
         # Each job starts from a fresh checkout, without the composite actions an earlier job checked out.
         shutil.rmtree(self.workspace / '.mma-actions', ignore_errors=True)
-        context = {'inputs.changed-lines-only': changed_lines_only, 'env.BASE': base, 'runner.temp': str(self.temp),
-                   'cancelled()': False, 'inputs.actions-ref': 'local'}
-        env = {'BASE': base, 'CHANGED_LINES_ONLY': str(changed_lines_only).lower()}
+        context = {'inputs.changed-lines-only': changed_lines_only, 'inputs.workflow-scan-scope': scope,
+                   'env.BASE': base, 'runner.temp': str(self.temp), 'cancelled()': False, 'inputs.actions-ref': 'local'}
+        env = workflow_env(context, base)
         passed = True
         for step in (s for s in JOBS[name]['steps'] if not steps or s.get('name') in steps):
             if not runs(step, passed, context):
@@ -171,8 +191,8 @@ class WorkflowScanTest(unittest.TestCase):
         runner.path_file.write_text(f'{temp / "bin"}\n')
         return runner
 
-    def scan(self, runner, changed_lines_only):
-        return {job: runner.job(job, changed_lines_only, 'main', steps) for job, steps in SCANS.items()}
+    def scan(self, runner, changed_lines_only, scope=''):
+        return {job: runner.job(job, changed_lines_only, 'main', steps, scope) for job, steps in SCANS.items()}
 
     def test_changed_lines_fail_on_a_finding_on_a_changed_line(self):
         runner = self.pull_request(lambda w: (w / '.github/workflows/new.yml').write_text(RISKY.format(name='new')))
@@ -198,6 +218,53 @@ class WorkflowScanTest(unittest.TestCase):
         runner = self.pull_request(lambda w: (w / 'README.md').write_text('# fixture, changed\n'))
         self.assertEqual({'workflows': False, 'code': False}, self.scan(runner, False), runner.log)
         self.assertIn('old.yml', ''.join(runner.log))
+
+    def test_whole_scope_fails_on_findings_on_unchanged_lines_with_changed_lines_only(self):
+        runner = self.pull_request(lambda w: (w / 'README.md').write_text('# fixture, changed\n'))
+        self.assertEqual({'workflows': False, 'code': False}, self.scan(runner, True, 'whole'), runner.log)
+        self.assertIn('old.yml', ''.join(runner.log))
+        self.assertNotIn('workflow-scan-scope must be', ''.join(runner.log))
+
+    def test_whole_scope_fails_on_findings_on_unchanged_lines_in_whole_repository_mode(self):
+        runner = self.pull_request(lambda w: (w / 'README.md').write_text('# fixture, changed\n'))
+        self.assertEqual({'workflows': False, 'code': False}, self.scan(runner, False, 'whole'), runner.log)
+        self.assertIn('old.yml', ''.join(runner.log))
+
+    def test_changed_scope_is_the_default(self):
+        runner = self.pull_request(lambda w: (w / 'README.md').write_text('# fixture, changed\n'))
+        self.assertEqual({'workflows': True, 'code': True}, self.scan(runner, True, 'changed'), runner.log)
+        runner = self.pull_request(lambda w: (w / 'README.md').write_text('# fixture, changed\n'))
+        self.assertEqual({'workflows': False, 'code': False}, self.scan(runner, False, 'changed'), runner.log)
+
+    def test_an_unknown_scope_fails_both_jobs(self):
+        runner = self.pull_request(lambda w: (w / 'README.md').write_text('# fixture, changed\n'))
+        self.assertEqual({'workflows': False, 'code': False}, self.scan(runner, True, 'Whole'), runner.log)
+        self.assertIn("workflow-scan-scope must be changed, whole or empty, not 'Whole'", ''.join(runner.log))
+
+
+class ActionlintScopeTest(unittest.TestCase):
+    """The Qlty lint step covers actionlint on every file unless changed-lines-only is true.
+
+    Then only workflow-scan-scope whole adds the whole-file actionlint step. Running it needs the caller's Qlty
+    plugins, so this test checks when it runs and what it runs.
+    """
+    STEP = next(s for s in JOBS['code']['steps']
+                if s.get('name') == 'Lint whole workflow files with the Qlty actionlint plugin')
+
+    def test_runs_only_with_whole_scope_and_changed_lines_only(self):
+        for changed_lines_only in (True, False):
+            for scope in ('', 'changed', 'whole'):
+                context = {'inputs.changed-lines-only': changed_lines_only, 'inputs.workflow-scan-scope': scope,
+                           'cancelled()': False}
+                with self.subTest(changed_lines_only=changed_lines_only, scope=scope):
+                    self.assertEqual(changed_lines_only and scope == 'whole', runs(self.STEP, True, context))
+        # It also runs after the changed-lines lint step failed.
+        context = {'inputs.changed-lines-only': True, 'inputs.workflow-scan-scope': 'whole', 'cancelled()': False}
+        self.assertTrue(runs(self.STEP, False, context))
+
+    def test_checks_every_file_with_the_actionlint_plugin_only(self):
+        self.assertIn('qlty check --all --filter actionlint ', self.STEP['run'])
+        self.assertNotIn('--upstream', self.STEP['run'])
 
 
 if __name__ == '__main__':
