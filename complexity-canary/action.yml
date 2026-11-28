@@ -1,7 +1,8 @@
 name: Complexity canary
 description: Pass only when the complexity ratchet fails on a planted fixture above the given limits. Proves the gate, with this configuration, can still fail.
-# Check this repository out at .mma-actions in an otherwise empty workspace; the canary fails on any other entry.
-# It makes the workspace root a new git repository that holds only the fixture, and runs ./.mma-actions/complexity-ratchet on it.
+# Check this repository out at .mma-actions in the workspace. The canary plants its fixture in a new git repository under
+# RUNNER_TEMP and points the rest of the job at it with GIT_DIR and GIT_WORK_TREE, so whatever else the workspace holds
+# is never scored or changed. Run it as the last step of its own job.
 inputs:
   ccn-max:
     description: Maximum cyclomatic complexity, as given to the complexity ratchet.
@@ -18,7 +19,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Plant the fixture in a new repository at the workspace root
+    - name: Plant the fixture in a new repository under RUNNER_TEMP
       id: plant
       shell: bash
       env:
@@ -27,10 +28,12 @@ runs:
         PATHSPEC: ${{ inputs.pathspec }}
         EXTENSIONS: ${{ inputs.extensions }}
       run: |
-        git config --global --add safe.directory "$GITHUB_WORKSPACE"
-        cd "$GITHUB_WORKSPACE"
+        repo=$(mktemp -d "$RUNNER_TEMP/complexity-canary.XXXXXX")
+        cd "$repo"
         python3 "$GITHUB_ACTION_PATH/canary.py" plant --ccn-max "$CCN_MAX" --cognitive-max "$COGNITIVE_MAX" \
           --pathspec "$PATHSPEC" --extensions "$EXTENSIONS"
+        echo "GIT_DIR=$repo/.git" >> "$GITHUB_ENV"
+        echo "GIT_WORK_TREE=$repo" >> "$GITHUB_ENV"
     - name: Run the complexity gate on every function
       id: every
       continue-on-error: true

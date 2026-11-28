@@ -20,9 +20,11 @@ EXPRESSION = re.compile(r'\$\{\{\s*([\w.-]+)\s*\}\}')
 
 
 class Composite:
-    def __init__(self, workspace, home):
+    def __init__(self, workspace, home, temp):
         self.workspace = workspace
         self.home = home
+        self.temp = temp
+        self.job_env = {}
         self.log = []
 
     def run(self, action, inputs):
@@ -48,13 +50,16 @@ class Composite:
         return result, {k: resolve(v['value']) for k, v in spec.get('outputs', {}).items()}
 
     def shell(self, action, script, env):
-        with tempfile.NamedTemporaryFile('r', encoding='utf-8') as output:
+        with tempfile.NamedTemporaryFile('r', encoding='utf-8') as output, \
+                tempfile.NamedTemporaryFile('r', encoding='utf-8') as job_env:
             result = subprocess.run(
                 ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', script],
                 cwd=self.workspace, capture_output=True, text=True,
-                env={**os.environ, **env, 'HOME': self.home, 'GITHUB_WORKSPACE': self.workspace,
-                     'GITHUB_ACTION_PATH': str(action), 'GITHUB_OUTPUT': output.name})
+                env={**os.environ, **self.job_env, **env, 'HOME': self.home, 'GITHUB_WORKSPACE': self.workspace,
+                     'RUNNER_TEMP': self.temp, 'GITHUB_ACTION_PATH': str(action),
+                     'GITHUB_OUTPUT': output.name, 'GITHUB_ENV': job_env.name})
             outputs = dict(line.split('=', 1) for line in output.read().splitlines() if '=' in line)
+            self.job_env.update(line.split('=', 1) for line in job_env.read().splitlines() if '=' in line)
         self.log.append(result.stdout + result.stderr)
         return ('success' if result.returncode == 0 else 'failure'), outputs
 
@@ -64,30 +69,34 @@ class CanaryTest(unittest.TestCase):
         """Run the canary in a workspace like the canary job's: this repository at .mma-actions, nothing else."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        workspace, home = Path(tmp.name, 'workspace'), Path(tmp.name, 'home')
+        workspace, home, temp = (Path(tmp.name, name) for name in ('workspace', 'home', 'temp'))
         home.mkdir()
+        temp.mkdir()
         for action in ('complexity-canary', 'complexity-ratchet'):
             shutil.copytree(REPO / action, workspace / '.mma-actions' / action,
                             ignore=shutil.ignore_patterns('__pycache__'))
         if leftover:
-            Path(workspace, leftover).write_text('class Leftover {}\n', encoding='utf-8')
+            leftover(workspace)
+        before = sorted(p.relative_to(workspace) for p in workspace.rglob('*'))
         if break_ratchet:
             action_yml = workspace / '.mma-actions' / 'complexity-ratchet' / 'action.yml'
             text = action_yml.read_text(encoding='utf-8')
             broken = text.replace(*break_ratchet)
             self.assertNotEqual(broken, text, 'the fault was not injected')
             action_yml.write_text(broken, encoding='utf-8')
-        runner = Composite(str(workspace), str(home))
+        runner = Composite(str(workspace), str(home), str(temp))
         outcome, _ = runner.run(workspace / '.mma-actions' / 'complexity-canary', inputs or {})
+        self.assertEqual(sorted(p.relative_to(workspace) for p in workspace.rglob('*')), before,
+                         'the canary changed the workspace')
         return outcome, ''.join(runner.log)
 
-    def assertPasses(self, inputs=None):
-        outcome, log = self.canary(inputs)
+    def assertPasses(self, inputs=None, leftover=None):
+        outcome, log = self.canary(inputs, leftover=leftover)
         self.assertEqual(outcome, 'success', log)
         return log
 
-    def assertFails(self, inputs=None, break_ratchet=None, leftover=None):
-        outcome, log = self.canary(inputs, break_ratchet, leftover)
+    def assertFails(self, inputs=None, break_ratchet=None):
+        outcome, log = self.canary(inputs, break_ratchet)
         self.assertEqual(outcome, 'failure', log)
         return log
 
@@ -121,10 +130,16 @@ class CanaryTest(unittest.TestCase):
         log = self.assertFails({'pathspec': '*.kt', 'extensions': '.kt'})
         self.assertIn('No fixture can be planted', log)
 
-    def test_leftover_workspace_fails_loudly(self):
-        log = self.assertFails(leftover='Leftover.java')
-        self.assertIn('also holds Leftover.java', log)
-        self.assertNotIn('canary: planted', log)
+    def test_stale_checkout_in_workspace_is_ignored(self):
+        def stale_checkout(workspace):
+            ifs = ''.join(f' if (x == {i}) {{ return {i}; }}' for i in range(30))
+            Path(workspace, 'Stale.java').write_text(f'class Stale {{ int f(int x) {{{ifs} return 0; }} }}\n')
+            for args in (['init', '-q'], ['add', 'Stale.java'],
+                         ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'stale']):
+                subprocess.run(['git', *args], cwd=workspace, check=True)
+        log = self.assertPasses(leftover=stale_checkout)
+        self.assertNotIn('Stale.java', log)
+        self.assertIn('canary: every function: the gate failed with 2 findings', log)
 
     def test_dropped_pathspec_wiring_fails_canary(self):
         log = self.assertFails({'pathspec': 'src/*.py', 'extensions': '.py'},
