@@ -9,7 +9,7 @@ import re
 import sys
 import urllib.request
 
-DEFAULT_CODE_EXTENSIONS = 'java kt kts gradle groovy py sh js ts rs c cpp h'
+DEFAULT_CODE_EXTENSIONS = 'java kt kts gradle groovy py sh bash js mjs ts tsx jsx rs c cc cpp h hpp ps1 yml yaml'
 REQUIRED = ('Context', 'Change (or Executive summary)', 'Evidence', 'Merge Danger', 'Not covered')
 CHANGE_NAMES = ('change', 'executive summary')
 HEADING = re.compile(r'^ {0,3}##[ \t]+(.+?)[ \t]*$')
@@ -107,8 +107,10 @@ def is_code_file(path, extensions):
 
 
 def code_quality_problems(body, changed_files, extensions):
+    if has_code_quality_line(body):
+        return []
     code_files = [path for path in changed_files() if is_code_file(path, extensions)]
-    if not code_files or has_code_quality_line(body):
+    if not code_files:
         return []
     return [f'The pull request changes {len(code_files)} code file(s), for example {code_files[0]}, '
             'but the body has no "Code quality:" line with numbers.']

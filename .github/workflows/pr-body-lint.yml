@@ -34,7 +34,7 @@ on:
   workflow_call:
     inputs:
       actions-ref:
-        description: Commit SHA of this repository, the same one the caller pins this workflow to. Its composite action is checked out at this ref.
+        description: Commit SHA of this repository, the same one the caller pins this workflow to. The lint script is checked out at this ref.
         type: string
         required: true
       runs-on:
@@ -56,15 +56,14 @@ jobs:
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 5
     steps:
-      - name: Check out the composite action
+      - name: Check out the lint script
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: Gorpokki/minecraft-mod-actions
           ref: ${{ inputs.actions-ref }}
           path: .mma-actions
           persist-credentials: false
-      # Runs the script directly, not through the composite action: a local action path is flagged by poutine
-      # and by zizmor's self-repository rule. The body goes in through the environment, never into the script text.
+      # The body goes in through the environment, never into the script text.
       - name: Check the pull request body
         env:
           PR_BODY: ${{ github.event.pull_request.body }}

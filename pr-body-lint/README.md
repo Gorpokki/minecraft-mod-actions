@@ -1,6 +1,6 @@
 # pr-body-lint
 
-Fails when a pull request body misses a standard section. Most callers use the reusable workflow [`pr-body-lint.yml`](../.github/workflows/pr-body-lint.yml), which runs the same script. This composite action is for a caller that wants the script in its own job.
+Fails when a pull request body misses a standard section. The reusable workflow [`pr-body-lint.yml`](../.github/workflows/pr-body-lint.yml) runs the script in this directory.
 
 The rules:
 
@@ -11,19 +11,6 @@ The rules:
 
 Every problem is printed, then the step exits 1. The changed file list comes from the GitHub API for the pull request number, so the token needs `pull-requests: read`. It is fetched only when the body has no valid `Code quality:` line.
 
-| Input | Default | Meaning |
-|---|---|---|
-| `body` | required | The pull request body. Passed through the environment, never into a shell script |
-| `pr-number` | required | Pull request number |
-| `repository` | `github.repository` | `owner/name` |
-| `github-token` | `github.token` | Needs `pull-requests: read` |
-| `code-extensions` | empty | Extensions that count as code, separated by spaces or commas. Empty means `java kt kts gradle groovy py sh js ts rs c cpp h`. `json` is not code |
-
-```yaml
-- uses: Gorpokki/minecraft-mod-actions/pr-body-lint@<40-char-sha> # vX.Y.Z
-  with:
-    body: ${{ github.event.pull_request.body }}
-    pr-number: ${{ github.event.pull_request.number }}
-```
+The workflow input `code-extensions` sets the extensions that count as code, separated by spaces or commas. Empty means `java kt kts gradle groovy py sh bash js mjs ts tsx jsx rs c cc cpp h hpp ps1 yml yaml`. `json` is not code.
 
 Run the tests with `python3 -m unittest discover -s pr-body-lint`.

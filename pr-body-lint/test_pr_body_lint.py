@@ -119,7 +119,7 @@ class CodeQualityTest(unittest.TestCase):
         self.assertFalse(lint.is_code_file('a/b.json', CODE))
 
     def test_default_extensions_are_code(self):
-        for name in ('A.java', 'a.kt', 'b.kts', 'build.gradle', 'a.groovy', 'a.py', 'a.sh', 'a.js', 'a.ts', 'a.rs', 'a.c', 'a.cpp', 'a.h', 'A.JAVA'):
+        for name in ('A.java', 'a.kt', 'b.kts', 'build.gradle', 'a.groovy', 'a.py', 'a.sh', 'a.bash', 'a.js', 'a.mjs', 'a.ts', 'a.tsx', 'a.jsx', 'a.rs', 'a.c', 'a.cc', 'a.cpp', 'a.h', 'a.hpp', 'a.ps1', 'ci.yml', 'action.yaml', 'A.JAVA'):
             self.assertTrue(lint.is_code_file(f'dir/{name}', CODE), name)
 
     def test_file_without_extension_is_not_code(self):
@@ -142,12 +142,10 @@ class CodeQualityTest(unittest.TestCase):
     def test_line_in_code_fence_does_not_count(self):
         self.assertFalse(lint.has_code_quality_line('```\nCode quality: 3\n```'))
 
-    def test_file_list_is_not_fetched_when_not_needed(self):
+    def test_file_list_is_not_fetched_when_body_has_the_line(self):
         def boom():
             raise AssertionError('fetched')
-        self.assertEqual(1, len(lint.check(GOOD.replace('## Context', '## Other'), lambda: [], CODE)))
-        with self.assertRaises(AssertionError):
-            lint.check(GOOD, boom, CODE)
+        self.assertEqual([], lint.check(GOOD, boom, CODE))
 
 
 class ReportTest(unittest.TestCase):
