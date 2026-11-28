@@ -1,0 +1,25 @@
+# Throwaway fixture. Do not merge.
+name: Fixture quality callers
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    uses: Gorpokki/minecraft-mod-actions/.github/workflows/quality.yml@fca1c54653822990b918578721acade3c732513b
+    with:
+      actions-ref: fca1c54653822990b918578721acade3c732513b
+  head:
+    uses: Gorpokki/minecraft-mod-actions/.github/workflows/quality.yml@12d9e44e70ce6a9154312d5306fae10c735c5988
+    with:
+      actions-ref: 12d9e44e70ce6a9154312d5306fae10c735c5988
+  head-toggles-off:
+    uses: Gorpokki/minecraft-mod-actions/.github/workflows/quality.yml@12d9e44e70ce6a9154312d5306fae10c735c5988
+    with:
+      actions-ref: 12d9e44e70ce6a9154312d5306fae10c735c5988
+      java: false
+      prose: false
