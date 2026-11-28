@@ -8,7 +8,10 @@ name: Quality checks
 # skip-overridden-rules lists the Qlty rules that are ignored on @Override methods (default qlty:function-parameters).
 #
 # Jobs: code (Qlty lint and smells, complexity ratchet, poutine), workflows (zizmor), java (tests, coverage,
-# mutation score) and prose (Vale).
+# mutation score) and prose (Vale). Set java or prose to false to skip a job in a repository that has no Gradle
+# build or no .vale.ini. Set runs-on to the label of a self-hosted runner to run every job there; a job started
+# with `uses:` cannot choose its own runner, so this input is the only way. The code job runs in a container, so
+# that runner needs Docker.
 #
 # The caller repository carries the configs these jobs read: .qlty/qlty.toml and .qlty/configs/ (Qlty plugins,
 # including PMD rules), .vale.ini (prose), and the Gradle tasks named by the inputs. Qlty CLI is licensed under
@@ -29,6 +32,18 @@ on:
         description: Commit SHA of this repository, the same one the caller pins this workflow to. Its composite actions are checked out at this ref.
         type: string
         required: true
+      runs-on:
+        description: Runner label for every job, one label, for example the label of a self-hosted runner.
+        type: string
+        default: ubuntu-24.04
+      java:
+        description: Run the java job. Set false for a repository with no Gradle build.
+        type: boolean
+        default: true
+      prose:
+        description: Run the prose job. Set false for a repository with no .vale.ini.
+        type: boolean
+        default: true
       changed-lines-only:
         description: Gate only the lines a pull request changes.
         type: boolean
@@ -104,7 +119,7 @@ env:
 jobs:
   code:
     name: Check code quality
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 15
     container:
       image: python:3.11.17-trixie@sha256:50cfccc707e8721201ee018bfd7f6a85d8eacf49c4f9f75833a2aba09a10411f
@@ -182,7 +197,7 @@ jobs:
 
   workflows:
     name: Scan workflow files
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -199,7 +214,8 @@ jobs:
 
   java:
     name: Check test coverage and mutation score
-    runs-on: ubuntu-24.04
+    if: ${{ inputs.java }}
+    runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 30
     env:
       TEST_TASKS: ${{ inputs.gradle-test-tasks }}
@@ -252,7 +268,8 @@ jobs:
 
   prose:
     name: Check Markdown prose
-    runs-on: ubuntu-24.04
+    if: ${{ inputs.prose }}
+    runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
