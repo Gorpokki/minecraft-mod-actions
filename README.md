@@ -17,7 +17,7 @@ Licensed under the MIT License (see `LICENSE`). The tools these actions download
 | [`diff-coverage`](diff-coverage) | Composite action | Fails when changed lines are covered below a floor |
 | [`.github/workflows/gate-tamper.yml`](.github/workflows/gate-tamper.yml), [`gate-tamper`](gate-tamper) | Reusable workflow, composite action | Fails a pull request that changes a quality gate or adds a suppression marker, until a person other than the author approves it |
 
-The quality workflow is meant for pull requests. Every check compares against the pull request's base branch, so call it from a workflow whose only trigger is `pull_request`. Do not run quality checks on push to your default branch.
+Call the quality workflow on `pull_request`, and also on `push` and `workflow_dispatch` if you want. See [Run on push and manual dispatch](#run-on-push-and-manual-dispatch).
 
 ## Use the quality workflow
 
@@ -62,6 +62,36 @@ Set `workflow-scan-scope: whole` to keep the workflow-file scans strict when `ch
 - The empty default, and `changed`, follow `changed-lines-only`, as before. With `changed-lines-only: false` every value scans whole files.
 - With `whole`, the `code` job runs `qlty check --all --filter actionlint`, so your `.qlty/qlty.toml` must enable the actionlint plugin. If it does not, Qlty fails with `Plugin not found: actionlint`.
 - Any other value fails the `code` and `workflows` jobs. No value turns a scan off.
+
+### Run on push and manual dispatch
+
+The workflow also runs on `push` and `workflow_dispatch`. With `changed-lines-only: false`, every check scans the whole repository on every event. With `changed-lines-only: true`, the "Find the diff base" step in the `code`, `workflows` and `java` jobs picks what the changed lines are compared with:
+
+| Event | Diff base |
+| --- | --- |
+| `pull_request` | The pull request's base branch, as before |
+| `push` | The commit before the push (`github.event.before`) when HEAD descends from it, else the parent of HEAD, for example after a force push or on a new branch |
+| `workflow_dispatch` and other events | The previous commit of the default branch, or the parent of HEAD when the event does not name the default branch |
+
+The step prints the base it picked. The complexity ratchet's sentinel stays on pull requests only, because it reads the pull request's base branch.
+
+```yaml
+name: Quality
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  quality:
+    uses: Gorpokki/minecraft-mod-actions/.github/workflows/quality.yml@<40-char-sha> # vX.Y.Z
+    with:
+      actions-ref: <the same 40-char-sha>
+      changed-lines-only: true
+```
 
 ### Pull requests that sync upstream code
 

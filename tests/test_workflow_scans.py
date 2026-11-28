@@ -1,6 +1,7 @@
 """Run the zizmor and poutine steps of quality.yml on a planted pull request, in both changed-lines modes.
 
-Each mode also runs with each workflow-scan-scope value.
+Each mode also runs with each workflow-scan-scope value. DiffBaseTest runs the step that finds the diff base on
+the events a caller can use.
 
 The base branch holds a workflow with findings. Each test adds one commit on top and runs the steps of the
 workflows job and the poutine steps of the code job as GitHub Actions would: `if:` conditions, `run` steps in bash,
@@ -22,11 +23,14 @@ WORKFLOW = yaml.safe_load((REPO / '.github/workflows/quality.yml').read_text(enc
 JOBS = WORKFLOW['jobs']
 # The steps of each job that scan workflows. The other code job steps have their own tests.
 SCANS = {'workflows': None, 'code': ('Trust the workspace for git', 'Check the workflow-scan-scope input',
+                                     'Find the diff base',
                                      'Check workflows for supply-chain risks',
                                      'Check out the composite actions',
                                      'Fail on poutine findings on changed lines')}
 # zizmor-action installs zizmor from its PyPI wheel. The CI job installs the same version with pip.
 ZIZMOR = shutil.which('zizmor')
+# The GitHub variables and event payload fields of a pull request event. A field missing from the event is ''.
+PULL_REQUEST = {'GITHUB_EVENT_NAME': 'pull_request', 'GITHUB_BASE_REF': 'main'}
 EXPRESSION = re.compile(r'\$\{\{\s*(.+?)\s*\}\}')
 
 RISKY = """name: {name}
@@ -49,6 +53,9 @@ def term(text, context):
             return (left == right) == equal
     if text.startswith("'") and text.endswith("'"):
         return text[1:-1]
+    # A skipped step has no outputs, and an event without a payload field gives ''.
+    if text.startswith(('steps.', 'github.event.')):
+        return context.get(text, '')
     return context[text]
 
 
@@ -96,6 +103,15 @@ def workflow_env(context, base):
     return {**env, 'BASE': base}
 
 
+def call(changed_lines_only, scope, base, event):
+    """The expression context and the environment of one call of quality.yml on one event."""
+    context = {'inputs.changed-lines-only': changed_lines_only, 'inputs.workflow-scan-scope': scope,
+               'cancelled()': False, 'inputs.actions-ref': 'local',
+               **{f'github.event.{k}': v for k, v in event.items() if not k.isupper()}}
+    env = {**workflow_env(context, base), **{k: v for k, v in event.items() if k.isupper()}}
+    return context, env
+
+
 class Runner:
     """Runs job steps in one workspace with a shared RUNNER_TEMP, as one runner would."""
 
@@ -103,6 +119,7 @@ class Runner:
         self.workspace, self.temp, self.env = workspace, temp, env or {}
         self.path_file = temp / 'github_path'
         self.path_file.touch()
+        self.env_file, self.output_file = temp / 'github_env', temp / 'github_output'
         self.log = []
 
     def shell(self, script, env, action_path=REPO):
@@ -111,7 +128,8 @@ class Runner:
                                 cwd=self.workspace, capture_output=True, text=True,
                                 env={**os.environ, **self.env, **env, 'PATH': path, 'RUNNER_TEMP': str(self.temp),
                                      'GITHUB_PATH': str(self.path_file), 'GITHUB_ACTION_PATH': str(action_path),
-                                     'GITHUB_WORKSPACE': str(self.workspace),
+                                     'GITHUB_WORKSPACE': str(self.workspace), 'GITHUB_ENV': str(self.env_file),
+                                     'GITHUB_OUTPUT': str(self.output_file),
                                      # Steps that run `git config --global` change this file, not the user's.
                                      'GIT_CONFIG_GLOBAL': str(self.temp / 'gitconfig')})
         self.log.append(result.stdout + result.stderr)
@@ -135,22 +153,36 @@ class Runner:
         context.update({f'inputs.{k}': str(v) for k, v in inputs.items()})
         return self.shell(step['run'], {k: str(resolve(v, context)) for k, v in step['env'].items()}, local)
 
-    def job(self, name, changed_lines_only, base, steps=None, scope=''):
+    def collect(self, step, context, env):
+        """Read what a step wrote to GITHUB_ENV and GITHUB_OUTPUT, as the runner does after each step."""
+        for file, store in ((self.env_file, env), (self.output_file, None)):
+            for line in file.read_text().splitlines() if file.exists() else ():
+                key, _, value = line.partition('=')
+                if store is None:
+                    context[f'steps.{step.get("id")}.outputs.{key}'] = value
+                else:
+                    store[key] = value
+            file.write_text('')
+
+    def step(self, step, context, env):
+        """Run one step; return True when it passes."""
+        inputs = {k: resolve(v, context) for k, v in step.get('with', {}).items()}
+        step_env = {**env, **{k: as_env(resolve(v, context)) for k, v in step.get('env', {}).items()}}
+        ok = self.uses(step['uses'], inputs, step_env) if 'uses' in step else self.shell(step['run'], step_env)
+        self.collect(step, context, env)
+        return ok
+
+    def job(self, name, changed_lines_only, base, steps=None, scope='', event=None):
         """Run the named steps of a job; return True when the job passes."""
         # Each job starts from a fresh checkout, without the composite actions an earlier job checked out.
         shutil.rmtree(self.workspace / '.mma-actions', ignore_errors=True)
-        context = {'inputs.changed-lines-only': changed_lines_only, 'inputs.workflow-scan-scope': scope,
-                   'env.BASE': base, 'runner.temp': str(self.temp), 'cancelled()': False, 'inputs.actions-ref': 'local'}
-        env = workflow_env(context, base)
+        context, env = call(changed_lines_only, scope, base, event or PULL_REQUEST)
+        context['runner.temp'] = str(self.temp)
         passed = True
         for step in (s for s in JOBS[name]['steps'] if not steps or s.get('name') in steps):
-            if not runs(step, passed, context):
-                continue
-            inputs = {k: resolve(v, context) for k, v in step.get('with', {}).items()}
-            ok = self.uses(step['uses'], inputs, env) if 'uses' in step else self.shell(step['run'], env)
-            passed = passed and ok
+            if runs(step, passed, context):
+                passed = self.step(step, context, env) and passed
         return passed
-
 
 class WorkflowScanTest(unittest.TestCase):
     @classmethod
@@ -180,6 +212,7 @@ class WorkflowScanTest(unittest.TestCase):
         git('init', '-q', '-b', 'main')
         git('add', '-A')
         git('commit', '-qm', 'base')
+        git('update-ref', 'refs/remotes/origin/main', 'main')
         git('checkout', '-qb', 'pr')
         change(workspace)
         git('add', '-A')
@@ -192,7 +225,7 @@ class WorkflowScanTest(unittest.TestCase):
         return runner
 
     def scan(self, runner, changed_lines_only, scope=''):
-        return {job: runner.job(job, changed_lines_only, 'main', steps, scope) for job, steps in SCANS.items()}
+        return {job: runner.job(job, changed_lines_only, 'origin/main', steps, scope) for job, steps in SCANS.items()}
 
     def test_changed_lines_fail_on_a_finding_on_a_changed_line(self):
         runner = self.pull_request(lambda w: (w / '.github/workflows/new.yml').write_text(RISKY.format(name='new')))
@@ -265,6 +298,82 @@ class ActionlintScopeTest(unittest.TestCase):
     def test_checks_every_file_with_the_actionlint_plugin_only(self):
         self.assertIn('qlty check --all --filter actionlint ', self.STEP['run'])
         self.assertNotIn('--upstream', self.STEP['run'])
+
+
+class DiffBaseTest(unittest.TestCase):
+    """The "Find the diff base" step on a pull request, a push and a workflow_dispatch.
+
+    History: main has c1 and c2, and origin/main is c2. HEAD is c4, on top of c3, on top of c2. A side commit off c1
+    stands for a commit that a force push replaced.
+    """
+    JOBS_WITH_BASE = ('code', 'workflows', 'java')
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.workspace, self.temp = Path(tmp.name, 'workspace'), Path(tmp.name, 'temp')
+        self.workspace.mkdir()
+        self.temp.mkdir()
+        self.sha = {}
+        self.git('init', '-q', '-b', 'main')
+        for name in ('c1', 'c2'):
+            self.commit(name)
+        self.git('update-ref', 'refs/remotes/origin/main', 'main')
+        self.git('checkout', '-qb', 'side', self.sha['c1'])
+        self.commit('side')
+        self.git('checkout', '-q', 'main')
+        for name in ('c3', 'c4'):
+            self.commit(name)
+
+    def git(self, *args):
+        return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', *args],
+                              cwd=self.workspace, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, name):
+        self.git('commit', '-q', '--allow-empty', '-m', name)
+        self.sha[name] = self.git('rev-parse', 'HEAD')
+
+    def base(self, job, event, changed_lines_only=True):
+        runner = Runner(self.workspace, self.temp)
+        passed = runner.job(job, changed_lines_only, 'origin/', ('Find the diff base',), event=event)
+        self.assertTrue(passed, runner.log)
+        outputs = [line for line in runner.log if line.startswith('Diff base: ')]
+        return outputs[0].strip()[len('Diff base: '):] if outputs else None
+
+    def assert_base(self, event, expected):
+        for job in self.JOBS_WITH_BASE:
+            with self.subTest(job=job):
+                self.assertEqual(expected, self.base(job, event))
+
+    def test_every_job_finds_the_base_with_the_same_step(self):
+        steps = [next(s for s in JOBS[job]['steps'] if s.get('id') == 'base') for job in self.JOBS_WITH_BASE]
+        self.assertTrue(all(step == steps[0] for step in steps), steps)
+
+    def test_pull_request_compares_with_its_base_branch(self):
+        self.assert_base(PULL_REQUEST, 'origin/main')
+
+    def test_push_compares_with_the_commit_before_the_push(self):
+        self.assert_base({'GITHUB_EVENT_NAME': 'push', 'GITHUB_BASE_REF': '', 'before': self.sha['c2']},
+                         self.sha['c2'])
+
+    def test_push_after_a_force_push_compares_with_the_parent_of_head(self):
+        self.assert_base({'GITHUB_EVENT_NAME': 'push', 'GITHUB_BASE_REF': '', 'before': self.sha['side']},
+                         self.sha['c3'])
+
+    def test_push_of_a_new_branch_compares_with_the_parent_of_head(self):
+        self.assert_base({'GITHUB_EVENT_NAME': 'push', 'GITHUB_BASE_REF': '', 'before': '0' * 40}, self.sha['c3'])
+
+    def test_workflow_dispatch_compares_with_the_previous_commit_of_the_default_branch(self):
+        self.assert_base({'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_BASE_REF': '',
+                          'repository.default_branch': 'main'}, self.sha['c1'])
+
+    def test_workflow_dispatch_without_a_default_branch_compares_with_the_parent_of_head(self):
+        self.assert_base({'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_BASE_REF': ''}, self.sha['c3'])
+
+    def test_whole_repository_mode_needs_no_base(self):
+        for job in self.JOBS_WITH_BASE:
+            with self.subTest(job=job):
+                self.assertIsNone(self.base(job, {'GITHUB_EVENT_NAME': 'push', 'GITHUB_BASE_REF': ''}, False))
 
 
 if __name__ == '__main__':
