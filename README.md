@@ -48,6 +48,21 @@ Set `changed-lines-only: true` to gate only changed lines, for example on a pull
 
 In that mode zizmor (`workflows` job) and poutine (`code` job) still scan every workflow file, write SARIF, and pass it to [`sarif-changed-lines`](sarif-changed-lines) with the pull request's base branch. A finding fails the job when its lines overlap a line the pull request changed. A finding on an unchanged line is not reported, so findings in a workflow file the pull request does not touch never fail it. poutine reports a finding that has no line on line 1 of its file, so that finding fails only when line 1 changes. With the default `false`, both scans fail on any finding in the repository, as before.
 
+### Scan whole workflow files on changed lines
+
+Set `workflow-scan-scope: whole` to keep the workflow-file scans strict when `changed-lines-only` is `true`. zizmor, poutine and the Qlty actionlint plugin then scan every workflow file and fail on any finding, also on a line the pull request does not change. The other Qlty lint checks, the Qlty smells and the complexity ratchet still gate only changed lines.
+
+```yaml
+    with:
+      actions-ref: <the same 40-char-sha>
+      changed-lines-only: true
+      workflow-scan-scope: whole
+```
+
+- The empty default, and `changed`, follow `changed-lines-only`, as before. With `changed-lines-only: false` every value scans whole files.
+- With `whole`, the `code` job runs `qlty check --all --filter actionlint`, so your `.qlty/qlty.toml` must enable the actionlint plugin. If it does not, Qlty fails with `Plugin not found: actionlint`.
+- Any other value fails the `code` and `workflows` jobs. No value turns a scan off.
+
 ### Pull requests that sync upstream code
 
 Set `sync-paths` to the directories that hold code copied from upstream, one git pathspec per line:
