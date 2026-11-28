@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Plant a fixture above the complexity limits, and check that the complexity ratchet failed on it.
 
-`plant` makes the current folder, a new empty temporary folder, a git repository: an empty root commit, then one commit that adds one
-function with max(ccn-max, cognitive-max) + 1 flat `if` statements, so it is above both limits. The file sits at
-a path the pathspecs select and has one of the extensions. It writes `root` to GITHUB_OUTPUT.
+`plant` makes the current folder, a new empty temporary folder, a git repository: an empty root commit, then one
+commit that adds one function with max(ccn-max, cognitive-max) + 1 flat `if` statements, so it is above both
+limits. The file sits at a path the pathspecs select and has one of the extensions. It writes `root` to
+GITHUB_OUTPUT.
 
 `check` takes the outcome and findings of each complexity-ratchet run on that repository and exits 1 unless
 every run failed with a CCN and a cognitive finding, which is two findings for the one fixture function.

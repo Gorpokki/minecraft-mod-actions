@@ -11,9 +11,9 @@ name: Quality checks
 # mutation score) and prose (Vale). Set java or prose to false to skip a job in a repository that has no Gradle
 # build or no .vale.ini. Set canary to true to add the canary job: it plants a fixture above ccn-max and
 # cognitive-max where pathspec and extensions select it, and passes only when the complexity gate at actions-ref
-# fails on it, which proves the configured gate can still fail. Set runs-on to the label of a self-hosted runner to run every job there; a job started
-# with `uses:` cannot choose its own runner, so this input is the only way. The code and canary jobs run in a container, so
-# that runner needs Docker.
+# fails on it, which proves the configured gate can still fail. Set runs-on to the label of a self-hosted runner
+# to run every job there; a job started with `uses:` cannot choose its own runner, so this input is the only way.
+# The code and canary jobs run in a container, so that runner needs Docker.
 #
 # The caller repository carries the configs these jobs read: .qlty/qlty.toml and .qlty/configs/ (Qlty plugins,
 # including PMD rules), .vale.ini (prose), and the Gradle tasks named by the inputs. Qlty CLI is licensed under
