@@ -121,7 +121,7 @@ Set `java: false` when the repository has no Gradle build, and `prose: false` wh
 ```yaml
     with:
       actions-ref: <the same 40-char-sha>
-      runs-on: ${{ needs.pick.outputs.runner || 'private-my-repo' }}
+      runs-on: ${{ needs.pick.outputs.label || 'private-my-repo' }}
       changed-lines-only: true
       java: false
       prose: false
