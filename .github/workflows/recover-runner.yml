@@ -1,0 +1,80 @@
+name: Recover after a billing refusal
+
+# Reusable workflow, the recover mode of the runner picker. Call it from a `workflow_run` job. When a finished run
+# failed and GitHub refused one of its jobs for billing, it re-runs the whole run once, so the picker
+# (pick-runner.yml) chooses again. It never waives a refusal, and it never re-runs a failure that ran steps. A
+# refused job has no steps and carries a billing annotation. The refused "Pick the runner" job is not counted: the
+# picker already falls back in that attempt.
+#
+# It re-runs attempt 1 only, and only a run of the calling repository, never a fork. The job runs on the fallback
+# runner, because hosted jobs are refused when billing refuses them. It has no outputs.
+#
+# This is a separate file from pick-runner.yml on purpose. A called workflow cannot ask for more than the caller
+# grants, and GitHub checks this for every job in the file, also a skipped one. A recover job inside pick-runner.yml
+# would make every caller that grants `actions: read` only fail with `startup_failure`. Here only the recover caller
+# grants `actions: write` and `checks: read`.
+#
+# Every runner label is a caller input. The caller pins this workflow by full SHA:
+#
+#   on:
+#     workflow_run:
+#       workflows: ['Repo checks']
+#       types: [completed]
+#   permissions: {}
+#   jobs:
+#     recover:
+#       permissions:
+#         actions: write
+#         checks: read
+#       uses: Gorpokki/minecraft-mod-actions/.github/workflows/recover-runner.yml@<40-char-sha> # vX.Y.Z
+#       with:
+#         actions-ref: <the same 40-char-sha>
+#         fallback-runner: '["self-hosted","linux"]'
+
+on:
+  workflow_call:
+    inputs:
+      actions-ref:
+        description: Commit SHA of this repository, the same one the caller pins this workflow to. Its recover script is checked out at this ref.
+        type: string
+        required: true
+      fallback-runner:
+        description: The runs-on value of the job as JSON, for example ["self-hosted","linux"]. Empty means the hosted runner.
+        type: string
+        default: ''
+      hosted-runner:
+        description: The label of the hosted runner, used when no fallback runner is given.
+        type: string
+        default: ubuntu-24.04
+
+permissions: {}
+
+jobs:
+  recover:
+    name: Re-run after a billing refusal
+    # One automatic re-run: attempt 1 only, same repository only (never a fork), failed runs only.
+    if: >-
+      ${{ github.event_name == 'workflow_run'
+          && github.event.workflow_run.conclusion == 'failure'
+          && github.event.workflow_run.run_attempt < 2
+          && github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ${{ fromJSON(inputs.fallback-runner || format('"{0}"', inputs.hosted-runner)) }}
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+    container:
+      image: python:3.11.17-trixie@sha256:50cfccc707e8721201ee018bfd7f6a85d8eacf49c4f9f75833a2aba09a10411f
+    steps:
+      - name: Check out the recover script
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: Gorpokki/minecraft-mod-actions
+          ref: ${{ inputs.actions-ref }}
+          path: .mma-actions
+          persist-credentials: false
+      - name: Re-run the whole run when a job was refused for billing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 .mma-actions/pick-runner/recover.py
