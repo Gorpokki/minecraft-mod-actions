@@ -1,0 +1,38 @@
+name: Pick the runner
+description: Choose a GitHub-hosted runner, or the fallback runner when GitHub last refused to start a hosted job or the refusal evidence cannot be read. Reads the repository's recent completed runs and the earlier attempts of the current run, so a re-run of a refused run falls back too. Needs python3 and a token with actions read.
+inputs:
+  fallback-runner:
+    description: The fallback runs-on value as JSON, for example ["self-hosted","linux"]. Empty means always use the hosted runner.
+    default: ''
+  hosted-runner:
+    description: The label of the hosted runner.
+    default: ubuntu-24.04
+  window-hours:
+    description: Only completed runs created within this many hours are read.
+    default: '6'
+  max-runs:
+    description: The most completed runs, and the most earlier attempts of this run, whose jobs are read. The API calls stay within one plus twice this number.
+    default: '10'
+  token:
+    description: Token that reads workflow runs and jobs. It needs actions read.
+    default: ${{ github.token }}
+outputs:
+  runner:
+    description: The picked runs-on value as JSON. Feed it to fromJSON.
+    value: ${{ steps.pick.outputs.runner }}
+  label:
+    description: One label that selects the picked runner, for a workflow that takes one runner label.
+    value: ${{ steps.pick.outputs.label }}
+runs:
+  using: composite
+  steps:
+    - id: pick
+      name: Pick the hosted or the fallback runner
+      shell: bash
+      env:
+        FALLBACK_RUNNER: ${{ inputs.fallback-runner }}
+        HOSTED_RUNNER: ${{ inputs.hosted-runner }}
+        WINDOW_HOURS: ${{ inputs.window-hours }}
+        MAX_RUNS: ${{ inputs.max-runs }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: python3 "$GITHUB_ACTION_PATH/pick_runner.py"

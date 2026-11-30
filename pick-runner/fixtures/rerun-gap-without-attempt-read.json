@@ -1,0 +1,37 @@
+{
+  "env": {
+    "GITHUB_REPOSITORY": "octo/mod",
+    "GITHUB_API_URL": "https://api.example.test",
+    "FALLBACK_RUNNER": "[\"self-hosted\",\"linux\"]",
+    "HOSTED_RUNNER": "ubuntu-24.04",
+    "WINDOW_HOURS": "6",
+    "MAX_RUNS": "10",
+    "GH_TOKEN": "t",
+    "GITHUB_RUN_ID": "500",
+    "GITHUB_RUN_ATTEMPT": "1"
+  },
+  "expect": {
+    "runner": "\"ubuntu-24.04\"",
+    "label": "ubuntu-24.04"
+  },
+  "api": {
+    "/repos/octo/mod/actions/runs": {
+      "workflow_runs": []
+    },
+    "/repos/octo/mod/actions/runs/500/attempts/1/jobs": {
+      "jobs": [
+        {
+          "name": "build",
+          "status": "completed",
+          "conclusion": "failure",
+          "labels": [
+            "ubuntu-24.04"
+          ],
+          "runner_id": 0,
+          "started_at": "2026-11-29T10:05:00Z",
+          "steps": []
+        }
+      ]
+    }
+  }
+}

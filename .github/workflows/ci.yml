@@ -59,6 +59,7 @@ jobs:
           python3 -m unittest discover -s sarif-changed-lines
           python3 -m unittest discover -s pr-body-lint
           python3 -m unittest discover -s gate-tamper
+          python3 -m unittest discover -s pick-runner
           python3 -m unittest discover -s complexity-canary
           python3 -m unittest discover -s tests
 
