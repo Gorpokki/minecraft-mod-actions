@@ -150,8 +150,15 @@ class RerunGapTest(unittest.TestCase):
     def test_newest_attempt_decides_then_older_ones_are_read(self):
         api = self.api({2: [job(labels=FALLBACK)], 1: [refused()]})
         self.assertEqual(picked(api, GITHUB_RUN_ATTEMPT='3')[0], '["self-hosted","linux"]')
-        api = self.api({2: [job()], 1: [refused()]})
+        api = self.api({2: [job()], 1: [refused(started='2026-11-29T09:00:00Z')]})
         self.assertEqual(picked(api, GITHUB_RUN_ATTEMPT='3')[0], '"ubuntu-24.04"')
+
+    def test_older_attempt_passing_does_not_hide_a_newer_refusal(self):
+        api = self.api({1: [job(started='2026-11-29T10:00:00Z')]})
+        api[BASE + '/runs'] = runs(501)
+        api[BASE + '/runs/501/jobs'] = {'jobs': [refused(started='2026-11-29T11:30:00Z')]}
+        runner, _, _, _ = picked(api, GITHUB_RUN_ATTEMPT='2')
+        self.assertEqual(runner, '["self-hosted","linux"]')
 
     def test_attempts_read_are_bounded_by_the_cap(self):
         api = self.api({n: [job(labels=FALLBACK)] for n in range(1, 10)})

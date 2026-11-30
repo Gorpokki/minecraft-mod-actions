@@ -84,10 +84,10 @@ def read_evidence(get, base, run_id, attempt, fallback_labels, since, cap):
         raise Unreadable('the runs list has no workflow_runs')
     urls = prior_attempt_urls(base, run_id, attempt, cap)
     urls += [f'{base}/actions/runs/{run["id"]}/jobs?filter=latest&per_page=100' for run in runs[:cap]]
-    for url in urls:
-        verdict = jobs_verdict(list_jobs(get, url), fallback_labels)
-        if verdict != 'none':
-            return verdict
+    jobs = [job for url in urls for job in list_jobs(get, url)]
+    verdict = jobs_verdict(jobs, fallback_labels)
+    if verdict != 'none':
+        return verdict
     return 'busy' if len(runs) > cap else 'available'
 
 
