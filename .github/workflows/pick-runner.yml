@@ -1,0 +1,101 @@
+name: Pick the runner
+
+# Reusable workflow that picks a GitHub-hosted runner first and falls back to another runner when GitHub refused to
+# start a hosted job. A refused job is a failed job with no steps and no runner. The picker reads the jobs of the
+# calling repository's newest completed runs in a time window, and of the earlier attempts of the current run. It
+# picks the fallback when the hosted job that started last was refused, or when it cannot read the evidence. It
+# ignores jobs that carry `self-hosted` or any label of the fallback, because those do not show whether GitHub hosts
+# runners. A re-run of a refused run falls back too, because the refused attempt is read: it is in no completed run
+# until the re-run ends.
+#
+# The picker job runs on the fallback runner, so it starts when hosted runners are refused, and on the hosted runner
+# when no fallback is given. It runs in a container, so that runner needs Docker.
+#
+# Every runner label is a caller input. Nothing here names a machine, a farm or an organisation.
+#
+# The caller grants `actions: read` to the job that calls this workflow, because a called workflow cannot raise its
+# token. The picker job is `continue-on-error`, so a caller that reads an empty output keeps its own default.
+# Re-run all jobs of a run to pick again: re-running only the failed jobs keeps the earlier pick.
+#
+# The job is named "Pick the runner". Its check run is "<caller job name> / Pick the runner"; with the caller job
+# below it is "pick / Pick the runner".
+#
+#   jobs:
+#     pick:
+#       permissions:
+#         actions: read
+#       uses: Gorpokki/minecraft-mod-actions/.github/workflows/pick-runner.yml@<40-char-sha> # vX.Y.Z
+#       with:
+#         actions-ref: <the same 40-char-sha>
+#         fallback-runner: '["self-hosted","linux"]'
+#     build:
+#       needs: pick
+#       runs-on: ${{ fromJSON(needs.pick.outputs.runner || '"ubuntu-24.04"') }}
+#       steps: [...]
+#
+# A job that calls a workflow with `uses:` takes one runner label, not a runs-on list, so pass `needs.pick.outputs.label`
+# to the `runs-on` input of such a callee.
+
+on:
+  workflow_call:
+    inputs:
+      actions-ref:
+        description: Commit SHA of this repository, the same one the caller pins this workflow to. Its composite action is checked out at this ref.
+        type: string
+        required: true
+      fallback-runner:
+        description: The fallback runs-on value as JSON, for example ["self-hosted","linux"]. Empty means always use the hosted runner.
+        type: string
+        default: ''
+      hosted-runner:
+        description: The label of the hosted runner.
+        type: string
+        default: ubuntu-24.04
+      window-hours:
+        description: Only completed runs created within this many hours are read.
+        type: string
+        default: '6'
+      max-runs:
+        description: The most completed runs, and the most earlier attempts of this run, whose jobs are read. The API calls stay within one plus twice this number.
+        type: string
+        default: '10'
+    outputs:
+      runner:
+        description: The picked runs-on value as JSON. Feed it to fromJSON.
+        value: ${{ jobs.pick.outputs.runner }}
+      label:
+        description: One label that selects the picked runner, for a workflow that takes one runner label.
+        value: ${{ jobs.pick.outputs.label }}
+
+permissions: {}
+
+jobs:
+  pick:
+    name: Pick the runner
+    runs-on: ${{ fromJSON(inputs.fallback-runner || format('"{0}"', inputs.hosted-runner)) }}
+    continue-on-error: true
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    container:
+      image: python:3.11.17-trixie@sha256:50cfccc707e8721201ee018bfd7f6a85d8eacf49c4f9f75833a2aba09a10411f
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+      label: ${{ steps.pick.outputs.label }}
+    steps:
+      - name: Check out the composite action
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: Gorpokki/minecraft-mod-actions
+          ref: ${{ inputs.actions-ref }}
+          path: .mma-actions
+          persist-credentials: false
+      - id: pick
+        name: Pick the hosted or the fallback runner
+        # Mirrors the caller layout: the action is checked out into .mma-actions above.
+        uses: ./.mma-actions/pick-runner # zizmor: ignore[self-repository]
+        with:
+          fallback-runner: ${{ inputs.fallback-runner }}
+          hosted-runner: ${{ inputs.hosted-runner }}
+          window-hours: ${{ inputs.window-hours }}
+          max-runs: ${{ inputs.max-runs }}

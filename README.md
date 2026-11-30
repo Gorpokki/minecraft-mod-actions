@@ -16,6 +16,7 @@ Licensed under the MIT License (see `LICENSE`). The tools these actions download
 | [`sarif-changed-lines`](sarif-changed-lines) | Composite action | Gates a SARIF report on the lines a pull request changed |
 | [`diff-coverage`](diff-coverage) | Composite action | Fails when changed lines are covered below a floor; runs diff-cover with pipx, else a venv, else pip --user |
 | [`.github/workflows/gate-tamper.yml`](.github/workflows/gate-tamper.yml), [`gate-tamper`](gate-tamper) | Reusable workflow, composite action | Fails a pull request that changes a quality gate or adds a suppression marker, until a person other than the author approves it |
+| [`.github/workflows/pick-runner.yml`](.github/workflows/pick-runner.yml), [`pick-runner`](pick-runner) | Reusable workflow, composite action | Picks a GitHub-hosted runner, or your fallback runner when GitHub last refused a hosted job or the evidence cannot be read. Reads recent completed runs and the earlier attempts of the current run, so a re-run of a refused run falls back too. Runner labels are inputs only. Outputs `runner` (feed it to `fromJSON`) and `label`. Check run name: `<caller job name> / Pick the runner`, for example `pick / Pick the runner` |
 
 Call the quality workflow on `pull_request`, and also on `push` and `workflow_dispatch` if you want. See [Run on push and manual dispatch](#run-on-push-and-manual-dispatch).
 
@@ -120,7 +121,7 @@ Set `java: false` when the repository has no Gradle build, and `prose: false` wh
 ```yaml
     with:
       actions-ref: <the same 40-char-sha>
-      runs-on: ${{ needs.pick.outputs.runner || 'private-my-repo' }}
+      runs-on: ${{ needs.pick.outputs.label || 'private-my-repo' }}
       changed-lines-only: true
       java: false
       prose: false
