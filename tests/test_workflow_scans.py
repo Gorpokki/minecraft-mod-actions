@@ -1,4 +1,5 @@
-"""Run the zizmor and poutine steps of quality.yml on a planted pull request, in both changed-lines modes.
+"""Run the zizmor, poutine and Qlty smells steps of quality.yml on a planted pull request, in both changed-lines
+modes.
 
 Each mode also runs with each workflow-scan-scope value. DiffBaseTest runs the step that finds the diff base on
 the events a caller can use.
@@ -7,6 +8,7 @@ The base branch holds a workflow with findings. Each test adds one commit on top
 workflows job and the poutine steps of the code job as GitHub Actions would: `if:` conditions, `run` steps in bash,
 the sarif-changed-lines action from this repository. The zizmor-action step runs zizmor from pip with the arguments
 that zizmor-action v0.8.1 builds from the step's inputs. The install steps run once, for real, before the tests.
+QltyFileComplexityTest runs the Qlty smells steps of the code job with the pinned Qlty CLI.
 """
 import os
 import re
@@ -21,6 +23,8 @@ import yaml
 REPO = Path(__file__).resolve().parent.parent
 WORKFLOW = yaml.safe_load((REPO / '.github/workflows/quality.yml').read_text(encoding='utf-8'))
 JOBS = WORKFLOW['jobs']
+# PyYAML reads the `on` key as True.
+INPUTS = WORKFLOW[True]['workflow_call']['inputs']
 # The steps of each job that scan workflows. The other code job steps have their own tests.
 SCANS = {'workflows': None, 'code': ('Trust the workspace for git', 'Check the workflow-scan-scope input',
                                      'Find the diff base',
@@ -105,7 +109,8 @@ def workflow_env(context, base):
 
 def call(changed_lines_only, scope, base, event):
     """The expression context and the environment of one call of quality.yml on one event."""
-    context = {'inputs.changed-lines-only': changed_lines_only, 'inputs.workflow-scan-scope': scope,
+    context = {**{f'inputs.{k}': v.get('default', '') for k, v in INPUTS.items()},
+               'inputs.changed-lines-only': changed_lines_only, 'inputs.workflow-scan-scope': scope,
                'cancelled()': False, 'inputs.actions-ref': 'local',
                **{f'github.event.{k}': v for k, v in event.items() if not k.isupper()}}
     env = {**workflow_env(context, base), **{k: v for k, v in event.items() if k.isupper()}}
@@ -184,16 +189,47 @@ class Runner:
                 passed = self.step(step, context, env) and passed
         return passed
 
+
+def install(tools, jobs):
+    """Run the install steps of the jobs into the directory `tools`."""
+    installer = Runner(Path(tools), Path(tools))
+    for job in jobs:
+        for step in JOBS[job]['steps']:
+            if step.get('name', '').startswith('Install'):
+                assert installer.shell(step['run'], {}), installer.log[-1]
+
+
+def pull_request(test, tools, files, change, env=None):
+    """A repository whose main branch holds `files`, checked out at one pull request commit made by `change`."""
+    tmp = tempfile.TemporaryDirectory()
+    test.addCleanup(tmp.cleanup)
+    workspace = Path(tmp.name, 'workspace')
+    for name, text in files.items():
+        (workspace / name).parent.mkdir(parents=True, exist_ok=True)
+        (workspace / name).write_text(text, encoding='utf-8')
+    git = lambda *args: subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', *args],
+                                       cwd=workspace, check=True, capture_output=True)
+    git('init', '-q', '-b', 'main')
+    git('add', '-A')
+    git('commit', '-qm', 'base')
+    git('update-ref', 'refs/remotes/origin/main', 'main')
+    git('checkout', '-qb', 'pr')
+    change(workspace)
+    git('add', '-A')
+    git('commit', '-qm', 'pull request')
+    temp = Path(tmp.name, 'temp')
+    temp.mkdir()
+    shutil.copytree(Path(tools, 'bin'), temp / 'bin')
+    runner = Runner(workspace, temp, env)
+    runner.path_file.write_text(f'{temp / "bin"}\n')
+    return runner
+
+
 class WorkflowScanTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tools = tempfile.TemporaryDirectory()
-        installer = Runner(Path(cls.tools.name), Path(cls.tools.name))
-        for job in SCANS:
-            for step in JOBS[job]['steps']:
-                if step.get('name', '').startswith('Install'):
-                    assert installer.shell(step['run'], {}), installer.log[-1]
-        cls.path_file = installer.path_file
+        install(cls.tools.name, SCANS)
 
     @classmethod
     def tearDownClass(cls):
@@ -201,28 +237,8 @@ class WorkflowScanTest(unittest.TestCase):
 
     def pull_request(self, change, env=None):
         """A repository whose main branch has a risky workflow, checked out at one pull request commit."""
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        workspace = Path(tmp.name, 'workspace')
-        (workspace / '.github/workflows').mkdir(parents=True)
-        (workspace / '.github/workflows/old.yml').write_text(RISKY.format(name='old'), encoding='utf-8')
-        (workspace / 'README.md').write_text('# fixture\n', encoding='utf-8')
-        git = lambda *args: subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', *args],
-                                           cwd=workspace, check=True, capture_output=True)
-        git('init', '-q', '-b', 'main')
-        git('add', '-A')
-        git('commit', '-qm', 'base')
-        git('update-ref', 'refs/remotes/origin/main', 'main')
-        git('checkout', '-qb', 'pr')
-        change(workspace)
-        git('add', '-A')
-        git('commit', '-qm', 'pull request')
-        temp = Path(tmp.name, 'temp')
-        temp.mkdir()
-        shutil.copytree(Path(self.tools.name, 'bin'), temp / 'bin')
-        runner = Runner(workspace, temp, env)
-        runner.path_file.write_text(f'{temp / "bin"}\n')
-        return runner
+        files = {'.github/workflows/old.yml': RISKY.format(name='old'), 'README.md': '# fixture\n'}
+        return pull_request(self, self.tools.name, files, change, env)
 
     def scan(self, runner, changed_lines_only, scope=''):
         return {job: runner.job(job, changed_lines_only, 'origin/main', steps, scope) for job, steps in SCANS.items()}
@@ -273,6 +289,64 @@ class WorkflowScanTest(unittest.TestCase):
         runner = self.pull_request(lambda w: (w / 'README.md').write_text('# fixture, changed\n'))
         self.assertEqual({'workflows': False, 'code': False}, self.scan(runner, True, 'Whole'), runner.log)
         self.assertIn("workflow-scan-scope must be changed, whole or empty, not 'Whole'", ''.join(runner.log))
+
+
+# Qlty counts 6 for this file. The fixture's .qlty/qlty.toml sets the qlty:file-complexity threshold to 5.
+COMPLEX = 'def f(a):\n    if a:\n        if a > 1:\n            if a > 2:\n                return 1\n    return 0\n'
+QLTY_CONFIG = 'config_version = "0"\n\n[smells.file_complexity]\nthreshold = 5\n'
+QLTY_STEPS = ('Trust the workspace for git', 'Find the diff base', 'Collect Qlty code smells',
+              'Measure Qlty code smells on the diff base', 'Check out the composite actions',
+              'Fail on Qlty code smells')
+
+
+def append(text):
+    def change(workspace):
+        with (workspace / 'src/a.py').open('a', encoding='utf-8') as source:
+            source.write(text)
+    return change
+
+
+class QltyFileComplexityTest(unittest.TestCase):
+    """The Qlty smells steps of the code job, with the pinned Qlty CLI, on a pull request that edits src/a.py.
+
+    On the base branch src/a.py is already over the qlty:file-complexity threshold.
+    """
+    @classmethod
+    def setUpClass(cls):
+        cls.tools = tempfile.TemporaryDirectory()
+        install(cls.tools.name, ('code',))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tools.cleanup()
+
+    def check(self, change, changed_lines_only=True, steps=QLTY_STEPS):
+        files = {'.qlty/qlty.toml': QLTY_CONFIG, 'src/a.py': COMPLEX}
+        runner = pull_request(self, self.tools.name, files, change, {'QLTY_TELEMETRY': 'off'})
+        return runner.job('code', changed_lines_only, 'origin/main', steps), ''.join(runner.log)
+
+    def test_a_higher_count_fails(self):
+        passed, log = self.check(append('\n\ndef g(b):\n    if b:\n        return 1\n    return 0\n'))
+        self.assertFalse(passed, log)
+        self.assertIn('src/a.py:1: qlty:file-complexity: High total complexity (count = ', log)
+        self.assertIn('(count rose from 6 on ', log)
+
+    def test_an_unchanged_count_passes(self):
+        passed, log = self.check(append('# a comment\n'))
+        self.assertTrue(passed, log)
+        self.assertIn('src/a.py:1: qlty:file-complexity: High total complexity (count = 6) (not higher than', log)
+
+    def test_an_unchanged_count_fails_without_a_base_measurement(self):
+        steps = tuple(s for s in QLTY_STEPS if s != 'Measure Qlty code smells on the diff base')
+        passed, log = self.check(append('# a comment\n'), steps=steps)
+        self.assertFalse(passed, log)
+        self.assertIn('(count = 6) (no valid measurement of ', log)
+
+    def test_an_unchanged_count_fails_in_whole_repository_mode(self):
+        passed, log = self.check(append('# a comment\n'), changed_lines_only=False)
+        self.assertFalse(passed, log)
+        self.assertIn('src/a.py:1: qlty:file-complexity: High total complexity (count = 6)\n', log)
+        self.assertNotIn('qlty-base', log)
 
 
 class ActionlintScopeTest(unittest.TestCase):

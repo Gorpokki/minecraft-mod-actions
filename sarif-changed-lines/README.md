@@ -8,6 +8,7 @@ Tools such as `qlty smells --upstream` report every finding in each changed file
 |---|---|---|
 | `sarif-file` | required | SARIF file to gate |
 | `base` | empty | Base ref, such as `origin/main`. Needs `fetch-depth: 0` |
+| `base-sarif` | empty | Qlty SARIF report of the merge base of `base` and HEAD, from the same Qlty version and config. With `base`, a `qlty:file-complexity` result then fails only when its count is new or higher than on the base, or a count is missing |
 | `skip-overridden-rules` | empty | Rule ids, one per line, ignored on `@Override` declarations |
 
 Output: `findings`, the number of results that fail the gate.
