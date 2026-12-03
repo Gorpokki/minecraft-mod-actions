@@ -50,6 +50,8 @@ Set `changed-lines-only: true` to gate only changed lines, for example on a pull
 
 In that mode zizmor (`workflows` job) and poutine (`code` job) still scan every workflow file, write SARIF, and pass it to [`sarif-changed-lines`](sarif-changed-lines) with the pull request's base branch. A finding fails the job when its lines overlap a line the pull request changed. A finding on an unchanged line is not reported, so findings in a workflow file the pull request does not touch never fail it. poutine reports a finding that has no line on line 1 of its file, so that finding fails only when line 1 changes. With the default `false`, both scans fail on any finding in the repository, as before.
 
+Qlty reports `qlty:file-complexity` on the whole of each changed file, so in that mode any edit to a file over the threshold would fail it. The `code` job therefore also measures the merge base with the same Qlty binary and the same `.qlty` config, and fails such a file only when its count is new or higher than on the base. A missing or invalid count on either side fails too.
+
 ### Scan whole workflow files on changed lines
 
 Set `workflow-scan-scope: whole` to keep the workflow-file scans strict when `changed-lines-only` is `true`. zizmor, poutine and the Qlty actionlint plugin then scan every workflow file and fail on any finding, also on a line the pull request does not change. The other Qlty lint checks, the Qlty smells and the complexity ratchet still gate only changed lines.

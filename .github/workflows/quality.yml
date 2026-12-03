@@ -223,6 +223,19 @@ jobs:
           else
             qlty smells --all --sarif --quiet --no-snippets > "$RUNNER_TEMP/smells.sarif"
           fi
+      # Qlty upstream mode reports qlty:file-complexity on the whole of each changed file against an absolute
+      # threshold. Measure the merge base with the same binary and the same .qlty config, so the gate below fails only
+      # a new or higher count. Qlty measures nothing outside a git checkout, so the base is a git worktree.
+      - name: Measure Qlty code smells on the diff base
+        if: ${{ !cancelled() && inputs.changed-lines-only }}
+        run: |
+          base=$(git merge-base "$BASE" HEAD)
+          echo "Qlty file complexity: base $base, head $(git rev-parse HEAD)"
+          git worktree add --detach "$RUNNER_TEMP/qlty-base" "$base"
+          rm -rf "$RUNNER_TEMP/qlty-base/.qlty"
+          [ ! -e .qlty ] || cp -R .qlty "$RUNNER_TEMP/qlty-base/.qlty"
+          cd "$RUNNER_TEMP/qlty-base"
+          qlty smells --all --no-duplication --sarif --quiet --no-snippets > "$RUNNER_TEMP/smells-base.sarif"
       # When it gates changed lines, poutine writes SARIF and exits 0. The poutine gate below decides what fails.
       - name: Check workflows for supply-chain risks
         if: ${{ !cancelled() }}
@@ -247,6 +260,7 @@ jobs:
         with:
           sarif-file: ${{ runner.temp }}/smells.sarif
           base: ${{ inputs.changed-lines-only && steps.base.outputs.base || '' }}
+          base-sarif: ${{ runner.temp }}/smells-base.sarif
           skip-overridden-rules: ${{ inputs.skip-overridden-rules }}
       - name: Fail on poutine findings on changed lines
         if: ${{ !cancelled() && inputs.changed-lines-only && inputs.workflow-scan-scope != 'whole' }}

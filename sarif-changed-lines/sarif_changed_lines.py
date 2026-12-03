@@ -5,7 +5,11 @@ Some tools report every finding in each changed file, so this script decides wha
 named by --skip-overridden-rule do not fail when the flagged declaration is annotated `@Override`, because an
 overriding method cannot change its parameters.
 
-Usage: sarif_changed_lines.py --sarif FILE [--base REF] [--skip-overridden-rule RULE ...]
+Qlty reports qlty:file-complexity on the whole of a file, so with --base it overlaps any edit. With --base-sarif, a
+Qlty report of the merge base measured by the same Qlty version and config, such a result fails only when its count
+is new or higher than on the base. A missing or invalid measurement on either side fails.
+
+Usage: sarif_changed_lines.py --sarif FILE [--base REF [--base-sarif FILE]] [--skip-overridden-rule RULE ...]
 """
 import argparse
 import json
@@ -17,6 +21,7 @@ import sys
 FILE = re.compile(r'^diff --git ', re.MULTILINE)
 NEW_PATH = re.compile(r'^\+\+\+ b/(.+)$', re.MULTILINE)
 HUNK = re.compile(r'^@@ -\S+ \+(\d+)(?:,(\d+))? @@', re.MULTILINE)
+FILE_COMPLEXITY = 'qlty:file-complexity'
 
 
 def changed_lines(diff):
@@ -55,20 +60,78 @@ def overrides(source, start):
 
 
 def results(sarif, skip_rules=(), read=read_lines):
-    """Each result as (path, its lines, `path:line: rule: message`), leaving out skipped overridden methods."""
+    """Each result as (path, its lines, `path:line: rule: message`, result), leaving out skipped overridden methods."""
     for result in (r for run in sarif['runs'] for r in run['results']):
         location = result['locations'][0]['physicalLocation']
         path, region = location['artifactLocation']['uri'], location['region']
         if result['ruleId'] in skip_rules and overrides(read(path), region['startLine']):
             continue
         lines = range(region['startLine'], region.get('endLine', region['startLine']) + 1)
-        yield path, lines, f"{path}:{region['startLine']}: {result['ruleId']}: {result['message']['text']}"
+        yield path, lines, f"{path}:{region['startLine']}: {result['ruleId']}: {result['message']['text']}", result
 
 
-def on_changed_lines(sarif, changed, skip_rules=(), read=read_lines):
-    """Each result whose region overlaps a changed line of its file."""
-    return [text for path, lines, text in results(sarif, skip_rules, read)
-            if changed.get(path, set()).intersection(lines)]
+def on_changed_lines(sarif, changed, skip_rules=(), read=read_lines, ratchet=None):
+    """Each result whose region overlaps a changed line of its file.
+
+    With `ratchet`, a qlty:file-complexity result fails only when ratchet(path, result) gives a reason.
+    """
+    found = []
+    for path, lines, text, result in results(sarif, skip_rules, read):
+        if not changed.get(path, set()).intersection(lines):
+            continue
+        if ratchet and result['ruleId'] == FILE_COMPLEXITY:
+            reason = ratchet(path, result)
+            if reason:
+                found.append(f'{text} ({reason})')
+            else:
+                print(f'{text} (not higher than on the base)')
+        else:
+            found.append(text)
+    return found
+
+
+def measured(result):
+    """The (count, threshold) Qlty measured for a result, or None when its properties do not hold both numbers."""
+    properties = result.get('properties') or {}
+    values = properties.get('actual'), properties.get('threshold')
+    return values if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values) else None
+
+
+def qlty_version(sarif):
+    return sarif['runs'][0]['tool']['driver'].get('semanticVersion')
+
+
+def base_counts(report, version):
+    """Map each path to its measured qlty:file-complexity, from the base report at `report`.
+
+    None when the report is missing, invalid, or written by another Qlty version than `version`.
+    """
+    try:
+        with open(report, encoding='utf-8') as source:
+            sarif = json.load(source)
+        if not version or qlty_version(sarif) != version:
+            return None
+        return {path: measured(result) for path, _, _, result in results(sarif) if result['ruleId'] == FILE_COMPLEXITY}
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return None
+
+
+def file_complexity_ratchet(base, counts, in_base):
+    """ratchet(path, result): why a head qlty:file-complexity result fails against `counts` of the base, or None."""
+    def ratchet(path, result):
+        head = measured(result)
+        if head is None:
+            return 'the head report has no measured count'
+        if counts is None:
+            return f'no valid measurement of {base} by the same Qlty version'
+        if path not in counts:
+            return 'new over the threshold: ' + ('a new file' if not in_base(path) else f'below it on {base}')
+        if counts[path] is None or counts[path][1] != head[1]:
+            return f'no measurement of {base} with the same threshold'
+        if head[0] > counts[path][0]:
+            return f'count rose from {counts[path][0]:g} on {base}'
+        return None
+    return ratchet
 
 
 def changed_since(base):
@@ -80,14 +143,22 @@ def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--sarif', required=True, help='SARIF file.')
     parser.add_argument('--base', default='', help='Base ref. Empty fails on every result.')
+    parser.add_argument('--base-sarif', default='', help='Qlty SARIF report of the merge base of --base and HEAD.')
     parser.add_argument('--skip-overridden-rule', action='append', default=[])
     args = parser.parse_args(argv)
     with open(args.sarif, encoding='utf-8') as source:
         sarif = json.load(source)
     if args.base:
-        found = on_changed_lines(sarif, changed_since(args.base), args.skip_overridden_rule)
+        ratchet = None
+        if args.base_sarif:
+            merge_base = ['git', 'merge-base', args.base, 'HEAD']
+            base = subprocess.run(merge_base, capture_output=True, text=True, check=True).stdout.strip()
+            in_base = lambda path: subprocess.run(['git', 'cat-file', '-e', f'{base}:{path}'],
+                                                  capture_output=True).returncode == 0
+            ratchet = file_complexity_ratchet(base, base_counts(args.base_sarif, qlty_version(sarif)), in_base)
+        found = on_changed_lines(sarif, changed_since(args.base), args.skip_overridden_rule, ratchet=ratchet)
     else:
-        found = [text for _, _, text in results(sarif, args.skip_overridden_rule)]
+        found = [text for _, _, text, _ in results(sarif, args.skip_overridden_rule)]
     print('\n'.join(found) or 'sarif gate: pass')
     if os.environ.get('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
