@@ -40,6 +40,9 @@ name: Quality checks
 #     with:
 #       actions-ref: <the same 40-char-sha>
 #       changed-lines-only: ${{ contains(github.event.pull_request.labels.*.name, 'upstream-sync') }}
+#
+# To add the Node 24 changed-line anti-slop gate, set node-oxlint: true and
+# changed-lines-only: true. It runs as a separate check job.
 
 on:
   workflow_call:
@@ -70,6 +73,10 @@ on:
         default: ''
       changed-lines-only:
         description: Gate only the lines a pull request changes.
+        type: boolean
+        default: false
+      node-oxlint:
+        description: Run the changed-line Node 24 anti-slop gate. Requires changed-lines-only.
         type: boolean
         default: false
       workflow-scan-scope:
@@ -479,3 +486,126 @@ jobs:
           cognitive-max: ${{ inputs.cognitive-max }}
           pathspec: ${{ inputs.pathspec }}
           extensions: ${{ inputs.extensions }}
+  node-oxlint:
+    name: Check changed JavaScript quality
+    if: ${{ inputs.node-oxlint }}
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Clean job-owned files before the run
+        run: rm -rf "$RUNNER_TEMP/mma-anti-slop" "$RUNNER_TEMP/mma-pnpm-store" "$RUNNER_TEMP/mma-changed-js-ts.txt" "$RUNNER_TEMP/mma-oxlint.sarif" "$RUNNER_TEMP/mma-oxlint.json"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require changed-lines-only mode
+        run: |
+          if [ '${{ inputs.changed-lines-only }}' != true ]; then
+            echo "::error::node-oxlint requires changed-lines-only: true"
+            exit 1
+          fi
+      - name: Find the diff base
+        id: base
+        env:
+          BEFORE: ${{ github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ -n "$GITHUB_BASE_REF" ]; then
+            base="origin/$GITHUB_BASE_REF"
+          elif [ "$GITHUB_EVENT_NAME" = push ] && git merge-base --is-ancestor "$BEFORE" HEAD 2>/dev/null; then
+            base="$BEFORE"
+          elif [ "$GITHUB_EVENT_NAME" != push ] && [ -n "$DEFAULT_BRANCH" ] && git rev-parse -q --verify "origin/$DEFAULT_BRANCH^" >/dev/null; then
+            base=$(git rev-parse "origin/$DEFAULT_BRANCH^")
+          else
+            base=$(git rev-parse HEAD^)
+          fi
+          echo "Diff base: $base"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+      - name: List changed JavaScript and TypeScript files
+        id: changed-js-ts
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+        run: |
+          git diff --name-only --diff-filter=ACMR "$BASE"...HEAD -- '*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx' > "$RUNNER_TEMP/mma-changed-js-ts.txt"
+          if [ -s "$RUNNER_TEMP/mma-changed-js-ts.txt" ]; then
+            echo 'found=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'No JavaScript or TypeScript files changed; skipping Oxlint.'
+          fi
+      - name: Use Node.js 24 for anti-slop
+        if: ${{ !cancelled() && steps.changed-js-ts.outputs.found == 'true' }}
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Fetch anti-slop at its pinned commit
+        if: ${{ !cancelled() && steps.changed-js-ts.outputs.found == 'true' }}
+        env:
+          ANTI_SLOP_SHA: c44ef22ca116d0ba62a3ff663a0bd13a3f3fa40b
+        run: |
+          git init -q "$RUNNER_TEMP/mma-anti-slop"
+          git -C "$RUNNER_TEMP/mma-anti-slop" fetch -q --depth 1 https://github.com/dmmulroy/anti-slop.git "$ANTI_SLOP_SHA"
+          git -C "$RUNNER_TEMP/mma-anti-slop" checkout -q FETCH_HEAD
+      - name: Install anti-slop dependencies from its lockfile
+        if: ${{ !cancelled() && steps.changed-js-ts.outputs.found == 'true' }}
+        working-directory: ${{ runner.temp }}/mma-anti-slop
+        run: npx -y pnpm@10.33.0 install --frozen-lockfile --ignore-scripts --store-dir "$RUNNER_TEMP/mma-pnpm-store"
+      - name: Run Oxlint and capture SARIF
+        if: ${{ !cancelled() && steps.changed-js-ts.outputs.found == 'true' }}
+        run: |
+          cat > "$RUNNER_TEMP/mma-oxlint.json" <<EOF
+          {
+            "jsPlugins": [{ "name": "anti-slop", "specifier": "$RUNNER_TEMP/mma-anti-slop/src/index.ts" }],
+            "categories": { "correctness": "off" },
+            "rules": {
+              "oxc/no-accumulating-spread": "error",
+              "anti-slop/no-array-filter-map": "error",
+              "anti-slop/no-reduce-accumulator-copy": "error",
+              "anti-slop/no-chained-type-assertions": "error",
+              "anti-slop/no-conditional-empty-object-spread": "error",
+              "anti-slop/no-known-value-widening": "error",
+              "anti-slop/no-module-mocking": "error",
+              "anti-slop/no-object-parameters": "error",
+              "anti-slop/no-reflect-apply": "error",
+              "anti-slop/no-reflect-get": "error",
+              "anti-slop/no-runtime-typeof": "error",
+              "anti-slop/no-shape-in-symbol-names": "error",
+              "anti-slop/no-unknown-parameters": "error",
+              "anti-slop/no-unknown-returns": "error",
+              "anti-slop/no-unknown-type-aliases": "error",
+              "anti-slop/no-unsafe-dictionary-type": "error",
+              "anti-slop/no-widen-then-assert": "error",
+              "anti-slop/require-readable-spacing": "error",
+              "anti-slop/require-safety-comment-for-type-assertion": "error"
+            }
+          }
+          EOF
+          mapfile -t files < "$RUNNER_TEMP/mma-changed-js-ts.txt"
+          set +e
+          "$RUNNER_TEMP/mma-anti-slop/node_modules/.bin/oxlint" -c "$RUNNER_TEMP/mma-oxlint.json" --format=sarif "${files[@]}" > "$RUNNER_TEMP/mma-oxlint.sarif"
+          result=$?
+          set -e
+          if [ "$result" -gt 1 ]; then
+            echo "::error::Oxlint failed with exit code $result"
+            exit "$result"
+          fi
+      - name: Check out shared gate actions
+        if: ${{ !cancelled() && steps.changed-js-ts.outputs.found == 'true' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: Gorpokki/minecraft-mod-actions
+          ref: ${{ inputs.actions-ref }}
+          path: .mma-actions
+          persist-credentials: false
+      - name: Fail on Oxlint findings on added lines
+        if: ${{ !cancelled() && steps.changed-js-ts.outputs.found == 'true' }}
+        uses: ./.mma-actions/sarif-changed-lines
+        with:
+          sarif-file: ${{ runner.temp }}/mma-oxlint.sarif
+          base: ${{ steps.base.outputs.base }}
+      - name: Clean job-owned files after the run
+        if: ${{ always() }}
+        run: |
+          rm -rf "$RUNNER_TEMP/mma-anti-slop" "$RUNNER_TEMP/mma-pnpm-store" "$RUNNER_TEMP/mma-changed-js-ts.txt" "$RUNNER_TEMP/mma-oxlint.sarif" "$RUNNER_TEMP/mma-oxlint.json"
+          git clean -ffdx
