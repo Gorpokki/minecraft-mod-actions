@@ -45,15 +45,10 @@ jobs:
           annotations: 'true'
   node-oxlint:
     name: Exercise the reusable Node gate
-    uses: ./.github/workflows/quality.yml
+    uses: ./.github/workflows/node-oxlint.yml # zizmor: ignore[self-repository]
     with:
       actions-ref: ${{ github.sha }}
       runs-on: ubuntu-24.04
-      java: false
-      prose: false
-      canary: false
-      changed-lines-only: true
-      node-oxlint: true
 
 
   tests:

@@ -33,6 +33,8 @@ class GateTest(unittest.TestCase):
 
     def test_result_off_changed_line_passes(self):
         self.assertEqual([], gate.on_changed_lines(sarif('r', 9), gate.changed_lines(DIFF)))
+    def test_no_findings_pass(self):
+        self.assertEqual([], gate.on_changed_lines({'runs': [{'results': []}]}, gate.changed_lines(DIFF)))
 
     def test_overridden_method_skipped(self):
         read = lambda _: ['', '', '', '', '@Override void f(int a, int b) {}']
