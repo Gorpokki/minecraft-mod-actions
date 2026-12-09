@@ -1,4 +1,8 @@
+import contextlib
+import io
+import os
 import unittest
+from unittest.mock import patch
 
 import pr_body_lint as lint
 
@@ -146,6 +150,31 @@ class CodeQualityTest(unittest.TestCase):
         def boom():
             raise AssertionError('fetched')
         self.assertEqual([], lint.check(GOOD, boom, CODE))
+
+
+class ShowMeTest(unittest.TestCase):
+    BODY = '## Summary\n### Sketch\n' + SKETCH + '\n## Evidence\nBefore: no check. After: one check.\n'
+
+    def test_summary_and_nested_sketch_pass_without_standard_headings(self):
+        self.assertEqual([], lint.show_me_problems(self.BODY))
+
+    def test_empty_fence_and_template_evidence_do_not_pass(self):
+        body = ('## Change\n```\n\n```\n## Evidence\n'
+                '- **Before:** <screenshot, output or failing run>\n'
+                '- **After:** <the same change working; passing run or output>\n'
+                '**Code quality:** 3 before, 4 after.\n')
+        self.assertEqual(['show-me-change-missing', 'show-me-evidence-missing'],
+                         [problem.split(':')[0] for problem in lint.show_me_problems(body)])
+
+    def test_live_body_overrides_the_snapshot_in_both_directions(self):
+        for live, snapshot, expected in [(self.BODY, '', 0), ('', self.BODY, 1)]:
+            env = {'SHOW_ME_ONLY': 'true', 'PR_BODY': snapshot, 'GH_TOKEN': 'test-token',
+                   'GITHUB_API_URL': 'https://api.example.test', 'GITHUB_REPOSITORY': 'o/r', 'PR_NUMBER': '7'}
+            with patch.dict(os.environ, env), patch.object(lint, 'api_json', return_value={'body': live}) as api:
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(expected, lint.main(), out.getvalue())
+                api.assert_called_once_with('https://api.example.test/repos/o/r/pulls/7', 'test-token')
+                print(out.getvalue(), end='')
 
 
 class ReportTest(unittest.TestCase):

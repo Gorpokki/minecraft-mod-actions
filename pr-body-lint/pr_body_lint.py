@@ -1,7 +1,7 @@
 """Check that a pull request body carries the standard sections.
 
-Reads the body from PR_BODY. Reads the changed file list from the GitHub API only when the
-code-quality rule needs it. Prints every problem found and exits 1 when there is one.
+The standard policy reads the event snapshot and fetches changed files only if needed.
+The show-me policy reads the live body and checks only the sketch and evidence.
 """
 import json
 import os
@@ -17,6 +17,13 @@ FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
 FENCE_END = re.compile(r'^ {0,3}(`{3,}|~{3,})[ \t]*$')
 IMAGE = re.compile(r'!\[[^\]]*\]\([^)\s]+|<img\s', re.IGNORECASE)
 CODE_QUALITY = re.compile(r'^\s*(?:[-*+]\s+)?(?:\*\*|__)?Code quality(?:\*\*|__)?:(.*)$', re.IGNORECASE)
+REVIEW_HEADING = re.compile(r'^ {0,3}(#{1,6})[ \t]+(.*?)[ \t#]*$')
+REVIEW_SECTIONS = ('change', 'summary', 'evidence')
+REVIEW_IMAGE = re.compile(r'!\[|<img\b', re.IGNORECASE)
+REVIEW_PLACEHOLDERS = {
+    '**Before:** <screenshot, output or failing run>',
+    '**After:** <the same change working; passing run or output>',
+}
 
 
 def scan(body):
@@ -122,14 +129,56 @@ def check(body, changed_files, extensions):
             + code_quality_problems(body, changed_files, extensions))
 
 
+def review_sections(body):
+    """Recognize subsections and keep headings inside fenced sketches as text."""
+    found, current, level, fenced = {}, None, 0, False
+    for line in body.splitlines():
+        heading = None if fenced else REVIEW_HEADING.match(line)
+        if heading and (current is None or len(heading[1]) <= level):
+            level, name = len(heading[1]), heading[2].strip().lower()
+            current = found.setdefault(name, []) if name in REVIEW_SECTIONS else None
+        elif current is not None:
+            current.append(line)
+        fenced ^= line.strip().startswith(('```', '~~~'))
+    return found
+
+
+def review_sketch(lines):
+    fenced = False
+    for line in lines:
+        if line.strip().startswith(('```', '~~~')):
+            fenced = not fenced
+        elif (fenced and line.strip()) or REVIEW_IMAGE.search(line):
+            return True
+    return False
+
+
+def show_me_problems(body):
+    found = review_sections(body)
+    change = found.get('change', found.get('summary', []))
+    lines = (line.strip().removeprefix('- ') for line in found.get('evidence', []))
+    evidence = '\n'.join(line for line in lines if line not in REVIEW_PLACEHOLDERS
+                         and not line.startswith('**Code quality:**'))
+    problems = []
+    if not review_sketch(change):
+        problems.append('show-me-change-missing: Add a fenced sketch or image under Change.')
+    if not all(re.search(rf'\b{word}\b', evidence, re.IGNORECASE) for word in ('before', 'after')):
+        problems.append('show-me-evidence-missing: Add Before and After evidence under Evidence.')
+    return problems
+
+
+def api_json(url, token):
+    headers = {'Accept': 'application/vnd.github+json', 'Authorization': f'Bearer {token}'}
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as response:
+        return json.load(response)
+
+
 def api_changed_files(api_url, repo, number, token):
     """List the file paths of a pull request through the GitHub API, page by page."""
     paths, page = [], 1
     while True:
         url = f'{api_url}/repos/{repo}/pulls/{number}/files?per_page=100&page={page}'
-        headers = {'Accept': 'application/vnd.github+json', 'Authorization': f'Bearer {token}'}
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as response:
-            batch = json.load(response)
+        batch = api_json(url, token)
         paths += [item['filename'] for item in batch]
         if len(batch) < 100:
             return paths
@@ -138,16 +187,23 @@ def api_changed_files(api_url, repo, number, token):
 
 def main():
     env = os.environ
-    extensions = extension_set(env.get('CODE_EXTENSIONS') or DEFAULT_CODE_EXTENSIONS)
-    changed = lambda: api_changed_files(env.get('GITHUB_API_URL', 'https://api.github.com'),
-                                        env['GITHUB_REPOSITORY'], env['PR_NUMBER'], env['GH_TOKEN'])
-    problems = check(env.get('PR_BODY', ''), changed, extensions)
+    api = env.get('GITHUB_API_URL', 'https://api.github.com')
+    if env.get('SHOW_ME_ONLY') == 'true':
+        repo, number, token = (env[key] for key in ('GITHUB_REPOSITORY', 'PR_NUMBER', 'GH_TOKEN'))
+        body = api_json(f'{api}/repos/{repo}/pulls/{int(number)}', token)['body']
+        problems = show_me_problems(body or '')
+        success = 'The current pull request body has a sketch and Before and After evidence.'
+    else:
+        extensions = extension_set(env.get('CODE_EXTENSIONS') or DEFAULT_CODE_EXTENSIONS)
+        changed = lambda: api_changed_files(api, env['GITHUB_REPOSITORY'], env['PR_NUMBER'], env['GH_TOKEN'])
+        problems = check(env.get('PR_BODY', ''), changed, extensions)
+        success = 'The pull request body has every required section.'
     for problem in problems:
         print(f'- {problem}')
     if problems:
         print(f'The pull request body has {len(problems)} problem(s) to fix.')
         return 1
-    print('The pull request body has every required section.')
+    print(success)
     return 0
 
 

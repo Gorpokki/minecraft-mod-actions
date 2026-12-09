@@ -137,6 +137,39 @@ class RepoTest(unittest.TestCase):
 
 
 class ExtensionTest(RepoTest):
+    def test_node_suffixes_enforce_the_caller_ratchet(self):
+        headers = {
+            'score.ts': 'export function typed(x: number): number {',
+            'score.tsx': 'export function jsx(x: number): number { const view = <span>{x}</span>;',
+            'score.mjs': 'export function moduleScore(x) {',
+        }
+        def source(header, branches, fallback=0):
+            return header + ''.join(f'\n if (x === {i}) return {i};' for i in range(branches)) + f'\n return {fallback};\n}}\n'
+
+        self.commit(**{'notes.md': 'base\n'})
+        self.commit(**{path: source(header, 16) for path, header in headers.items()})
+        args = ('--ccn-max', '15', '--cognitive-max', '15', '--extensions', '.py', '.js', '.cjs', '.ts', '.tsx', '.mjs')
+        code, out = self.gate(*args)
+        self.assertEqual(1, code, out)
+        self.assert_scores(out, headers, '0 -> 17', '0 -> 16')
+        print(out, end='')
+
+        self.commit(**{path: source(header, 16, -1) for path, header in headers.items()})
+        code, out = self.gate(*args)
+        self.assertEqual(0, code, out)
+        self.assertEqual(0, self.gate()[0], 'Unrelated callers still use the old extension defaults.')
+
+        self.commit(**{path: source(header, 17) for path, header in headers.items()})
+        code, out = self.gate(*args)
+        self.assertEqual(1, code, out)
+        self.assert_scores(out, headers, '17 -> 18', '16 -> 17')
+        print(out, end='')
+
+    def assert_scores(self, out, paths, ccn, cognitive):
+        for path in paths:
+            self.assertRegex(out, rf'(?m)^{path}:1: .+ CCN {ccn} \(max 15\)$')
+            self.assertRegex(out, rf'(?m)^{path}:1: .+ cognitive {cognitive} \(max 15\)$')
+
     def test_complex_shell_in_yaml_is_not_scored(self):
         self.commit(**{'a.py': 'x = 1\n'})
         self.commit(**{'.github/workflows/server-boot.yml': WAIT_FOR})

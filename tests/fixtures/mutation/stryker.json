@@ -1,0 +1,4 @@
+{
+  "mutate": ["tests/fixtures/mutation/price.cjs"],
+  "commandRunner": { "command": "node tests/fixtures/mutation/check.cjs" }
+}
