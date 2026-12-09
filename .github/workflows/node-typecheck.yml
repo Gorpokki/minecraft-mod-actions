@@ -1,0 +1,57 @@
+name: TypeScript typecheck
+
+on:
+  workflow_call:
+    inputs:
+      actions-ref:
+        description: Full commit SHA of this repository, matching the caller's workflow pin.
+        type: string
+        required: true
+      runs-on:
+        description: Linux runner label from the caller's runner selection.
+        type: string
+        default: ubuntu-24.04
+      projects:
+        description: Tracked TypeScript project JSON paths, one per line, covering all tracked TypeScript. Empty skips only when no TypeScript is tracked.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  typecheck:
+    name: Check TypeScript projects
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group' }}
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Clean job files before run
+        run: rm -rf -- .mma-typecheck-source .mma-typecheck-actions "$RUNNER_TEMP/mma-typecheck"
+      - name: Check out caller source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: .mma-typecheck-source
+          persist-credentials: false
+      - name: Check out the pinned typecheck scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: Gorpokki/minecraft-mod-actions
+          ref: ${{ inputs.actions-ref }}
+          path: .mma-typecheck-actions
+          persist-credentials: false
+      - name: Check every declared project without emitting code
+        working-directory: .mma-typecheck-source
+        env:
+          TYPECHECK_PROJECTS: ${{ inputs.projects }}
+        run: |
+          if [[ -n "${TYPECHECK_PROJECTS//[[:space:]]/}" ]]; then
+            source ../.mma-typecheck-actions/node-policy/setup.sh "$RUNNER_TEMP/mma-typecheck"
+          fi
+          TMPDIR="${TMPDIR:-$RUNNER_TEMP}" python3 ../.mma-typecheck-actions/node-policy/typecheck.py
+      - name: Clean job files after run
+        if: ${{ !cancelled() }}
+        run: rm -rf -- .mma-typecheck-source .mma-typecheck-actions "$RUNNER_TEMP/mma-typecheck"

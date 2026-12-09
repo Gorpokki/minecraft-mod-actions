@@ -1,0 +1,4 @@
+{
+  "mutate": ["tests/fixtures/mutation/price.cjs"],
+  "commandRunner": { "command": "node --check tests/fixtures/mutation/no-such-test.cjs" }
+}

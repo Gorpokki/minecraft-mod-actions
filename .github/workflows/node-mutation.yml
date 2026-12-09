@@ -1,0 +1,78 @@
+name: JavaScript and TypeScript mutation report
+
+on:
+  workflow_call:
+    inputs:
+      actions-ref:
+        description: Full commit SHA of this repository, matching the caller's workflow pin.
+        type: string
+        required: true
+      runs-on:
+        description: Linux runner label from the caller's runner selection.
+        type: string
+        default: ubuntu-24.04
+      config-path:
+        description: Tracked JSON path in the caller. Set mutate and commandRunner.command for the caller's files and tests.
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    name: Report JavaScript mutation score
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group' }}
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Clean job files before run
+        run: rm -rf -- .mma-mutation-source .mma-mutation-actions "$RUNNER_TEMP/mma-mutation"
+      - name: Check out caller source with history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: .mma-mutation-source
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Look for changed JavaScript or TypeScript source
+        id: changes
+        working-directory: .mma-mutation-source
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          if [[ "$BASE" == 0000000000000000000000000000000000000000 ]]; then
+            base=$(git hash-object -t tree /dev/null)
+          else
+            base=$(git merge-base "$BASE" HEAD)
+          fi
+          changed=$(git diff --name-only --diff-filter=ACMR "$base" HEAD -- '*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx')
+          if [[ -n "$changed" ]]; then
+            echo 'found=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'No JavaScript or TypeScript files changed; skipping mutation testing.'
+          fi
+      - name: Check out the pinned Stryker tools
+        if: ${{ steps.changes.outputs.found == 'true' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: Gorpokki/minecraft-mod-actions
+          ref: ${{ inputs.actions-ref }}
+          path: .mma-mutation-actions
+          persist-credentials: false
+      - name: Run Stryker and report its score without a threshold
+        if: ${{ steps.changes.outputs.found == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        working-directory: .mma-mutation-source
+        env:
+          STRYKER_CONFIG: ${{ inputs.config-path }}
+        run: |
+          work="$RUNNER_TEMP/mma-mutation"
+          source ../.mma-mutation-actions/node-policy/setup.sh "$work"
+          bash ../.mma-mutation-actions/node-policy/mutation.sh "$GITHUB_WORKSPACE/.mma-mutation-actions" "$work" "$STRYKER_CONFIG"
+      - name: Clean job files after run
+        if: ${{ !cancelled() }}
+        run: rm -rf -- .mma-mutation-source .mma-mutation-actions "$RUNNER_TEMP/mma-mutation"

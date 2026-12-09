@@ -6,24 +6,21 @@ name: PR body lint
 #   - a show-me sketch in the Change section: a fenced code block, a Mermaid block or an image.
 #   - the words "before" and "after" in the Evidence section.
 #   - a "Code quality:" line with at least one digit, when the pull request changes a code file.
-# On failure the check lists every missing item and fails. The body is read from the event on every run, so an edit
-# of the body is checked again. The changed file list is fetched from the API only when the body has no valid
-# "Code quality:" line. Extensions that count as code are set by code-extensions (default in the README); json is
-# not code.
+# Default mode uses the event body and fetches changed files only when it needs a Code quality line.
+# Set show-me-only: true to read the live PR body and check only the sketch and Before/After evidence.
+# Neither mode checks out the caller's source.
 #
 # The job is named "Check PR body". Its check run is named "<caller job name> / Check PR body", where the caller
 # job name is the `name:` of the caller job, or its id when it has no `name:`. With the caller job below the check
 # is "pr-body / Check PR body". A repository lists that exact string as a required check.
 #
-# The caller must grant pull-requests: read and contents: read. A called workflow can lower the token's scope
-# but never raise it. Trigger on opened and edited so a body edit is checked, and on synchronize and reopened so
-# the check also reports on every new commit, which a required check needs. A caller job:
+# The caller grants pull-requests: read. Trigger on opened, edited, synchronize and reopened so the check
+# reports for body edits and each new commit. Use the normal pull_request event. A caller job:
 #
 #   on:
 #     pull_request:
 #       types: [opened, edited, synchronize, reopened]
 #   permissions:
-#     contents: read
 #     pull-requests: read
 #   jobs:
 #     pr-body:
@@ -35,7 +32,7 @@ on:
   workflow_call:
     inputs:
       actions-ref:
-        description: Commit SHA of this repository, the same one the caller pins this workflow to. The lint script is checked out at this ref.
+        description: Full commit SHA of this repository, matching the caller's workflow pin.
         type: string
         required: true
       runs-on:
@@ -46,30 +43,36 @@ on:
         description: File extensions that count as code, separated by spaces or commas. Empty uses the default list in the README.
         type: string
         default: ''
+      show-me-only:
+        description: Fetch the live body and require only a sketch under Change or Summary and Before and After under Evidence.
+        type: boolean
+        default: false
 
 permissions:
-  contents: read
   pull-requests: read
 
 jobs:
   lint:
-    name: Check PR body
+    name: ${{ inputs.show-me-only && 'Require show-me in description' || 'Check PR body' }}
+    if: ${{ !inputs.show-me-only || github.event_name == 'pull_request' }}
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 5
     steps:
-      - name: Check out the lint script
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          repository: Gorpokki/minecraft-mod-actions
-          ref: ${{ inputs.actions-ref }}
-          path: .mma-actions
-          persist-credentials: false
-      # The body goes in through the environment, never into the script text.
-      - name: Check the pull request body
+      - name: Check the pull request body without checking out source
+        shell: bash
         env:
-          PR_BODY: ${{ github.event.pull_request.body }}
+          ACTIONS_REF: ${{ inputs.actions-ref }}
+          SHOW_ME_ONLY: ${{ inputs.show-me-only }}
+          PR_BODY: ${{ !inputs.show-me-only && github.event.pull_request.body || '' }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           CODE_EXTENSIONS: ${{ inputs.code-extensions }}
-        run: python3 .mma-actions/pr-body-lint/pr_body_lint.py
+        run: |
+          if [[ ! "$ACTIONS_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'actions-ref must be a full commit SHA.' >&2
+            exit 1
+          fi
+          curl -fsS --max-time 30 \
+            "https://raw.githubusercontent.com/Gorpokki/minecraft-mod-actions/$ACTIONS_REF/pr-body-lint/pr_body_lint.py" |
+            python3 -I -

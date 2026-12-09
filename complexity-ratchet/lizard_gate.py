@@ -30,6 +30,7 @@ import subprocess
 import sys
 
 import lizard
+from lizard_languages import get_reader_for
 
 
 def git(*args):
@@ -47,6 +48,7 @@ def parameter_type(parameter):
 
 
 SOURCES = ('.py', '.js', '.cjs', '.cs', '.java')
+NODE_READERS = {'.ts': 'TypeScriptReader', '.tsx': 'TSXReader', '.mjs': 'JavaScriptReader'}
 
 # Files that run the gates or hold their thresholds. A sync path may never cover one of them.
 PROTECTED = ('.github/**', '**/action.yml', '**/action.yaml', '.qlty/**', '.vale.ini', '.vale/**',
@@ -89,6 +91,9 @@ def complexity(analyzer, rev, path):
         source = git('show', f'{rev}:{path}')
     except subprocess.CalledProcessError:
         return {}
+    reader = NODE_READERS.get(os.path.splitext(path)[1])
+    if reader and getattr(get_reader_for(path), '__name__', None) != reader:
+        raise SystemExit(f'lizard gate: {path} needs the {reader} parser; use Lizard 1.24.1 or a compatible version.')
     names = python_names(source) if path.endswith('.py') else {}
     functions = {}
     for function in analyzer.analyze_source_code(path, source).function_list:

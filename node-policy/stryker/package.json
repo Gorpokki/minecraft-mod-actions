@@ -1,0 +1,7 @@
+{
+  "name": "stryker",
+  "private": true,
+  "devDependencies": {
+    "@stryker-mutator/core": "9.6.1"
+  }
+}

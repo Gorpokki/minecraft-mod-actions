@@ -49,6 +49,31 @@ jobs:
     with:
       actions-ref: ${{ github.sha }}
       runs-on: ubuntu-24.04
+  node-typecheck:
+    name: Exercise the reusable typecheck
+    uses: ./.github/workflows/node-typecheck.yml # zizmor: ignore[self-repository]
+    with:
+      actions-ref: ${{ github.sha }}
+
+  node-mutation:
+    name: Exercise the mutation report
+    strategy:
+      matrix:
+        config: [stryker.json, stryker-failed.json]
+    uses: ./.github/workflows/node-mutation.yml # zizmor: ignore[self-repository]
+    with:
+      actions-ref: ${{ github.sha }}
+      config-path: tests/fixtures/mutation/${{ matrix.config }}
+
+  show-me:
+    name: Exercise the live review gate
+    permissions:
+      pull-requests: read
+    uses: ./.github/workflows/pr-body-lint.yml # zizmor: ignore[self-repository]
+    with:
+      actions-ref: ${{ github.event.pull_request.head.sha }}
+      show-me-only: true
+
 
 
   tests:
@@ -70,6 +95,11 @@ jobs:
           python3 -m unittest discover -s pick-runner
           python3 -m unittest discover -s complexity-canary
           python3 -m unittest discover -s tests
+      - name: Prove the locked TypeScript compiler rejects type errors
+        shell: bash
+        run: |
+          source node-policy/setup.sh "$RUNNER_TEMP/mma-typecheck-proof"
+          python3 tests/prove_typecheck.py
 
   canary:
     name: Prove the complexity gate can fail
