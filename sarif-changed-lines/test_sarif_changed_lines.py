@@ -1,8 +1,11 @@
 import json
+import io
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from unittest.mock import patch
 from pathlib import Path
 
 import sarif_changed_lines as gate
@@ -35,6 +38,19 @@ class GateTest(unittest.TestCase):
         self.assertEqual([], gate.on_changed_lines(sarif('r', 9), gate.changed_lines(DIFF)))
     def test_no_findings_pass(self):
         self.assertEqual([], gate.on_changed_lines({'runs': [{'results': []}]}, gate.changed_lines(DIFF)))
+    def test_gate_exit_code_blocks_only_changed_line_findings(self):
+        cases = (
+            (sarif('r', 5), 1),
+            (sarif('r', 9), 0),
+            ({'runs': [{'results': []}]}, 0),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / 'results.sarif'
+            with patch.object(gate, 'changed_since', return_value=gate.changed_lines(DIFF)):
+                for document, expected in cases:
+                    report.write_text(json.dumps(document), encoding='utf-8')
+                    with redirect_stdout(io.StringIO()):
+                        self.assertEqual(expected, gate.main(['--sarif', str(report), '--base', 'main']))
 
     def test_overridden_method_skipped(self):
         read = lambda _: ['', '', '', '', '@Override void f(int a, int b) {}']
