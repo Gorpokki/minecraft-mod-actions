@@ -23,6 +23,8 @@ name: Quality checks
 # fails on it, which proves the configured gate can still fail. Set runs-on to the label of a self-hosted runner
 # to run every job there; a job started with `uses:` cannot choose its own runner, so this input is the only way.
 # The code and canary jobs run in a container, so that runner needs Docker.
+# Set node-oxlint true to call the standalone changed-line Node 24 gate. It is a separate check and does not
+# change existing jobs or the default behavior.
 #
 # sync-paths lists directories of code copied from upstream, one git pathspec per line. On a pull request, the
 # complexity ratchet does not measure the changed files under them and lists those files in the job summary. No input
@@ -40,6 +42,7 @@ name: Quality checks
 #     with:
 #       actions-ref: <the same 40-char-sha>
 #       changed-lines-only: ${{ contains(github.event.pull_request.labels.*.name, 'upstream-sync') }}
+#
 
 on:
   workflow_call:
@@ -62,6 +65,10 @@ on:
         default: true
       canary:
         description: Run the canary job, which passes only when the complexity gate, with this call's ccn-max, cognitive-max, pathspec and extensions, fails on a planted fixture.
+        type: boolean
+        default: false
+      node-oxlint:
+        description: Run the changed-line Node 24 anti-slop gate as a separate reusable-workflow check.
         type: boolean
         default: false
       sync-paths:
@@ -479,3 +486,10 @@ jobs:
           cognitive-max: ${{ inputs.cognitive-max }}
           pathspec: ${{ inputs.pathspec }}
           extensions: ${{ inputs.extensions }}
+  node-oxlint:
+    name: Check changed JavaScript quality
+    if: ${{ inputs.node-oxlint }}
+    uses: ./.github/workflows/node-oxlint.yml # zizmor: ignore[self-repository]
+    with:
+      actions-ref: ${{ inputs.actions-ref }}
+      runs-on: ${{ inputs.runs-on }}
