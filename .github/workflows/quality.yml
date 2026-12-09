@@ -275,6 +275,11 @@ jobs:
         with:
           sarif-file: ${{ runner.temp }}/poutine.sarif
           base: ${{ steps.base.outputs.base }}
+      - name: Install Lizard from the hash-pinned requirements file
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -m pip install --quiet --require-hashes --only-binary=:all: --target "$RUNNER_TEMP/lizard" \
+            -r .mma-actions/complexity-ratchet/requirements.txt
       # Lizard misreads some record declarations and then skips a file's functions.
       # Add complexity rules to the PMD config as a backup.
       # pr-base turns on the sentinel in both modes: the step fails when the pull request changes a source file
@@ -282,15 +287,31 @@ jobs:
       # workflow_dispatch, github.base_ref is empty and it stays off.
       - name: Fail functions above the complexity limits
         if: ${{ !cancelled() }}
-        uses: ./.mma-actions/complexity-ratchet
-        with:
-          ccn-max: ${{ inputs.ccn-max }}
-          cognitive-max: ${{ inputs.cognitive-max }}
-          pathspec: ${{ inputs.pathspec }}
-          extensions: ${{ inputs.extensions }}
-          base: ${{ inputs.changed-lines-only && steps.base.outputs.base || '' }}
-          pr-base: ${{ github.base_ref && env.BASE || '' }}
-          sync-paths: ${{ inputs.sync-paths }}
+        env:
+          PYTHONPATH: ${{ runner.temp }}/lizard
+          CCN_MAX: ${{ inputs.ccn-max }}
+          COGNITIVE_MAX: ${{ inputs.cognitive-max }}
+          PATHSPEC: ${{ inputs.pathspec }}
+          EXTENSIONS: ${{ inputs.extensions }}
+          SYNC_PATHS: ${{ inputs.sync-paths }}
+          GATE_BASE: ${{ inputs.changed-lines-only && steps.base.outputs.base || '' }}
+          GATE_PR_BASE: ${{ github.base_ref && env.BASE || '' }}
+        run: |
+          args=(--ccn-max "$CCN_MAX" --cognitive-max "$COGNITIVE_MAX")
+          [ -z "$GATE_BASE" ] || args+=(--base "$GATE_BASE")
+          [ -z "$GATE_PR_BASE" ] || args+=(--pr-base "$GATE_PR_BASE")
+          while IFS= read -r spec; do
+            [ -z "$spec" ] || args+=(--pathspec "$spec")
+          done <<< "$PATHSPEC"
+          while IFS= read -r spec; do
+            [ -z "$spec" ] || args+=(--sync-path "$spec")
+          done <<< "$SYNC_PATHS"
+          read -r -a exts <<< "$EXTENSIONS"
+          [ ${#exts[@]} -eq 0 ] || args+=(--extensions "${exts[@]}")
+          python3 .mma-actions/complexity-ratchet/lizard_gate.py "${args[@]}"
+      - name: Remove the Lizard install
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/lizard"
 
   workflows:
     name: Scan workflow files
