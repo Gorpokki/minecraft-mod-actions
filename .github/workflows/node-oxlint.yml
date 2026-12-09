@@ -99,7 +99,7 @@ jobs:
           persist-credentials: false
       - name: Fail on Oxlint findings on added lines
         if: ${{ !cancelled() && steps.changed-js-ts.outputs.found == 'true' }}
-        uses: ./.mma-actions/sarif-changed-lines
+        uses: ./.mma-actions/sarif-changed-lines # zizmor: ignore[self-repository]
         with:
           sarif-file: ${{ runner.temp }}/mma-oxlint.sarif
           base: ${{ steps.base.outputs.base }}
