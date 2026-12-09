@@ -68,6 +68,19 @@ class DirectStepTest(unittest.TestCase):
                              cwd=self.repo, env=env, capture_output=True, text=True)
         return run.returncode, run.stdout + run.stderr
 
+    def test_hash_pinned_install_step_succeeds_in_the_checkout_layout(self):
+        step = next(s for s in code_steps() if s.get('name') == 'Install Lizard from the hash-pinned requirements file')
+        runner_temp = os.path.join(os.path.dirname(self.repo), 'runner-temp')
+        os.makedirs(runner_temp)
+        env = {**os.environ, 'PATH': self.path, 'RUNNER_TEMP': runner_temp}
+        run = subprocess.run(['bash', '--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', step['run']],
+                             cwd=self.repo, env=env, capture_output=True, text=True)
+        self.assertEqual(0, run.returncode, run.stdout + run.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(runner_temp, 'lizard', 'lizard.py')))
+        probe = subprocess.run([sys.executable, '-c', 'import lizard; print(lizard.version)'], capture_output=True,
+                               text=True, env={**env, 'PYTHONPATH': os.path.join(runner_temp, 'lizard')})
+        self.assertEqual('1.24.1', probe.stdout.strip(), probe.stderr)
+
     def test_typescript_tsx_and_mjs_above_the_limit_are_rejected(self):
         self.commit(**{p: source(h, 16) for p, h in HEADERS.items()})
         code, out = self.gate()

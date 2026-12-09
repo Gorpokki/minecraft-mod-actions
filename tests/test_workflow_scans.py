@@ -190,12 +190,16 @@ class Runner:
         return passed
 
 
+# The scanner tool installs these tests run once, by exact step name. The Lizard install has its own test.
+SCANNER_INSTALLS = ('Install Qlty CLI 0.652.0 and poutine 1.1.6', 'Install zizmor 1.30.1')
+
+
 def install(tools, jobs):
-    """Run the install steps of the jobs into the directory `tools`."""
+    """Run the scanner install steps of the jobs into the directory `tools`."""
     installer = Runner(Path(tools), Path(tools))
     for job in jobs:
         for step in JOBS[job]['steps']:
-            if step.get('name', '').startswith('Install'):
+            if step.get('name') in SCANNER_INSTALLS:
                 assert installer.shell(step['run'], {}), installer.log[-1]
 
 
