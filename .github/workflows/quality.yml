@@ -275,7 +275,7 @@ jobs:
         with:
           sarif-file: ${{ runner.temp }}/poutine.sarif
           base: ${{ steps.base.outputs.base }}
-      - name: Install Lizard from the hash-pinned requirements file
+      - name: Add Lizard from the hash-pinned requirements file
         if: ${{ !cancelled() }}
         run: |
           python3 -m pip install --quiet --require-hashes --only-binary=:all: --target "$RUNNER_TEMP/lizard" \
