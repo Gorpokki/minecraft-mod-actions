@@ -65,6 +65,12 @@ jobs:
       actions-ref: ${{ github.sha }}
       config-path: tests/fixtures/mutation/${{ matrix.config }}
 
+  ip-pin-gate:
+    name: Exercise the IP pin gate
+    uses: ./.github/workflows/ip-pin-gate.yml # zizmor: ignore[self-repository]
+    with:
+      actions-ref: ${{ github.sha }}
+
   show-me:
     name: Exercise the live review gate
     permissions:
@@ -92,6 +98,7 @@ jobs:
           python3 -m unittest discover -s sarif-changed-lines
           python3 -m unittest discover -s pr-body-lint
           python3 -m unittest discover -s gate-tamper
+          python3 -m unittest discover -s ip-pin-gate
           python3 -m unittest discover -s pick-runner
           python3 -m unittest discover -s complexity-canary
           python3 -m unittest discover -s tests
