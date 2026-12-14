@@ -22,7 +22,7 @@ jobs:
 
 ## What fails
 
-Any IPv4 or IPv6 literal on an added line (also `[addr]:port`, `addr:port`, an address inside a URL, `::ffff:` mapped addresses), unless a rule below lets it through:
+Any IPv4 or IPv6 literal on an added line (also `[addr]:port`, `addr:port`, an address inside a URL, IPv4-mapped IPv6 addresses), unless a rule below lets it through:
 
 - a bare address,
 - `addr/32` or `addr/128`,
@@ -42,4 +42,4 @@ Every rule is about what the token is. No rule depends on a path, a repository s
 | Dotted netmasks such as `255.255.255.0` | A mask names no host |
 | A four-part version: attached to a letter, digit or `_` before it (`v1.2.3.4`, `OpenSSH_9.6.0.1`, `mod-1.21.1.0.jar`), followed by `.x` or `-letter` (`1.2.3.4.jar`, `1.2.3.4-SNAPSHOT`), right after a `version` key, or in the path of a URL after its host (`https://repo.example/pkg/1.2.3.4/a.jar`) | A version, not an address. The address of a URL authority (`https://<addr>/`) is never a version. A comment that says `version` or `v1.2.3.4` elsewhere on the line changes nothing |
 
-Known limits: a bare four-part version in prose (`ships 1.2.3.4`) fails, because it cannot be told from an address. Write the version after a `version` key, or in a file name. A hex word pair such as `dead::beef` reads as an IPv6 address. A range written `a-b` is checked on both ends.
+Known limits: a bare four-part version in prose, with no key or file name around it, fails, because it cannot be told from an address. Write the version after a `version` key, or in a file name. A hex word pair such as `dead::beef` reads as an IPv6 address. A range written `a-b` is checked on both ends.

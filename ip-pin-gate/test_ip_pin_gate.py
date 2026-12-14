@@ -12,6 +12,7 @@ import ip_pin_gate as gate
 v4 = lambda *octets: '.'.join(map(str, octets))
 v6 = lambda *groups: ':'.join(groups)
 HOST = v4(10, 20, 30, 40)
+V = v4(1, 2, 3, 4)
 HOST6 = v6('fd12', '3456', '', '7')
 
 
@@ -63,7 +64,7 @@ class ClassifyTest(unittest.TestCase):
             self.assertEqual(set(), cats(line), line)
 
     def test_fake_annotations_and_url_authority_do_not_pass(self):
-        for line in (f'{HOST} # version 1.2.3.4', f'{HOST} # v1.2.3.4', f'x {HOST} OpenSSH_9.6.0.1',
+        for line in (f'{HOST} # version {V}', f'{HOST} # v{V}', f'x {HOST} OpenSSH_9.6.0.1',
                      f'https://{HOST}/pkg/1.2.3.4/a.jar', f'https://user@{HOST}/a.jar', f'{HOST}/32 # subnet: x'):
             self.assertTrue(cats(line), line)
 
