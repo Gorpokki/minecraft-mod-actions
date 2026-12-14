@@ -1,0 +1,54 @@
+name: IP pin gate
+
+on:
+  workflow_call:
+    inputs:
+      actions-ref:
+        description: Commit SHA of this repository, used to check out its ip-pin-gate action.
+        type: string
+        required: true
+      runs-on:
+        description: Runner label for this job.
+        type: string
+        default: ubuntu-24.04
+
+permissions:
+  contents: read
+
+jobs:
+  ip-pin-gate:
+    name: Check for single-host IP pins
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find diff base
+        id: base
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -n "$GITHUB_BASE_REF" ]; then
+            base="origin/$GITHUB_BASE_REF"
+          elif [ "$GITHUB_EVENT_NAME" = push ] && git merge-base --is-ancestor "$BEFORE" HEAD 2>/dev/null; then
+            base="$BEFORE"
+          else
+            base=$(git rev-parse HEAD^)
+          fi
+          echo "Diff base: $base"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+      - name: Check out shared gate actions
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: Gorpokki/minecraft-mod-actions
+          ref: ${{ inputs.actions-ref }}
+          path: .mma-actions
+          persist-credentials: false
+      - name: Fail on added single-host IP pins
+        uses: ./.mma-actions/ip-pin-gate # zizmor: ignore[self-repository]
+        with:
+          base: ${{ steps.base.outputs.base }}

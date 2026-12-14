@@ -1,0 +1,19 @@
+name: IP pin gate
+description: Fail when a pull request adds a single-host IP address pin on a line it changed. Unchanged lines never fail.
+inputs:
+  base:
+    description: Base ref, such as origin/main. Required. The checkout needs full history. An unavailable base fails the step.
+    required: true
+outputs:
+  findings:
+    description: Number of added lines that hold a pin.
+    value: ${{ steps.gate.outputs.findings }}
+runs:
+  using: composite
+  steps:
+    - name: Fail on added single-host IP pins
+      id: gate
+      shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+      run: python3 "$GITHUB_ACTION_PATH/ip_pin_gate.py" --base "$BASE"
