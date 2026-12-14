@@ -29,15 +29,15 @@ def runner_labels(value):
     return [label for label in value if isinstance(label, str)]
 
 
-def is_hosted_job(job, fallback_labels):
-    """A job that carries `self-hosted` or any fallback label does not tell whether GitHub hosts runners."""
+def is_hosted_job(job, hosted_label, fallback_labels):
+    """Only jobs requesting the configured hosted label can show hosted capacity."""
     labels = set(job.get('labels') or [])
-    return not (labels & {'self-hosted', *fallback_labels})
+    return hosted_label in labels and 'self-hosted' not in labels and labels.isdisjoint(fallback_labels)
 
 
-def counts_as_evidence(job, fallback_labels):
+def counts_as_evidence(job, hosted_label, fallback_labels):
     return (job.get('status') == 'completed' and job.get('conclusion') not in IGNORED_CONCLUSIONS
-            and is_hosted_job(job, fallback_labels))
+            and is_hosted_job(job, hosted_label, fallback_labels))
 
 
 def was_refused(job):
@@ -45,9 +45,9 @@ def was_refused(job):
     return job.get('conclusion') == 'failure' and not job.get('steps') and not job.get('runner_id')
 
 
-def jobs_verdict(jobs, fallback_labels):
+def jobs_verdict(jobs, hosted_label, fallback_labels):
     """Return `none` (no hosted job), `refused` or `available`, from the hosted job that started last."""
-    hosted = [job for job in jobs if counts_as_evidence(job, fallback_labels)]
+    hosted = [job for job in jobs if counts_as_evidence(job, hosted_label, fallback_labels)]
     if not hosted:
         return 'none'
     newest = max(hosted, key=lambda job: job.get('started_at') or '')
@@ -77,7 +77,7 @@ def list_jobs(get, url):
     return jobs
 
 
-def read_evidence(get, base, run_id, attempt, fallback_labels, since, cap):
+def read_evidence(get, base, run_id, attempt, hosted_label, fallback_labels, since, cap):
     """Return `refused`, `available` or `busy`. A failed or malformed read raises Unreadable."""
     runs = get(f'{base}/actions/runs?status=completed&per_page={cap + 1}&created=%3E%3D{since}').get('workflow_runs')
     if not isinstance(runs, list):
@@ -85,7 +85,7 @@ def read_evidence(get, base, run_id, attempt, fallback_labels, since, cap):
     urls = prior_attempt_urls(base, run_id, attempt, cap)
     urls += [f'{base}/actions/runs/{run["id"]}/jobs?filter=latest&per_page=100' for run in runs[:cap]]
     jobs = [job for url in urls for job in list_jobs(get, url)]
-    verdict = jobs_verdict(jobs, fallback_labels)
+    verdict = jobs_verdict(jobs, hosted_label, fallback_labels)
     if verdict != 'none':
         return verdict
     return 'busy' if len(runs) > cap else 'available'
@@ -119,7 +119,7 @@ def pick(env, get=None, now=None):
     base = f'{env["GITHUB_API_URL"]}/repos/{env["GITHUB_REPOSITORY"]}'
     try:
         evidence = read_evidence(get, base, env['GITHUB_RUN_ID'], int(env['GITHUB_RUN_ATTEMPT']),
-                                 runner_labels(fallback), since, int(env['MAX_RUNS']))
+                                 hosted_label, runner_labels(fallback), since, int(env['MAX_RUNS']))
     except (Unreadable, KeyError, TypeError, AttributeError) as error:
         print(f'::warning::cannot read refusal evidence: {error}')
         evidence = 'unreadable'
