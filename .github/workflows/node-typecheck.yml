@@ -25,6 +25,8 @@ jobs:
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group' }}
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 15
+    container:
+      image: python:3.11.17-trixie@sha256:50cfccc707e8721201ee018bfd7f6a85d8eacf49c4f9f75833a2aba09a10411f
     defaults:
       run:
         shell: bash
