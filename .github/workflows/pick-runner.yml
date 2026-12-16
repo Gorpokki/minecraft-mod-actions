@@ -8,8 +8,10 @@ name: Pick the runner
 # runners. A re-run of a refused run falls back too, because the refused attempt is read: it is in no completed run
 # until the re-run ends.
 #
-# The picker job runs on the fallback runner, so it starts when hosted runners are refused, and on the hosted runner
-# when no fallback is given. It runs in a container, so that runner needs Docker.
+# The picker job starts on the hosted runner. With a fallback supplied, a whole-run retry puts the picker on the
+# fallback even after an ordinary failure. Job placement cannot read refusal evidence, but the picker still uses
+# that evidence to choose the runner for the caller's jobs. The fallback needs Docker; if it is offline, the
+# retry's picker queues. With no fallback, the picker always uses the hosted runner.
 #
 # Every runner label is a caller input. Nothing here names a machine, a farm or an organisation.
 #
@@ -72,7 +74,7 @@ permissions: {}
 jobs:
   pick:
     name: Pick the runner
-    runs-on: ${{ fromJSON(inputs.fallback-runner || format('"{0}"', inputs.hosted-runner)) }}
+    runs-on: ${{ fromJSON((github.run_attempt > 1 && inputs.fallback-runner) || format('"{0}"', inputs.hosted-runner)) }}
     continue-on-error: true
     timeout-minutes: 5
     permissions:
