@@ -17,6 +17,9 @@ name: Pick the runner
 #
 # The caller grants `actions: read` to the job that calls this workflow, because a called workflow cannot raise its
 # token. The picker job is `continue-on-error`, so a caller that reads an empty output keeps its own default.
+# GitHub can refuse the hosted picker job itself for billing: then no step runs and both outputs are empty. So the
+# default of a caller that has a fallback is that fallback, and the job that needs the picker runs on `!cancelled()`,
+# because a failed needed job skips its dependents otherwise.
 # Re-run all jobs of a run to pick again: re-running only the failed jobs keeps the earlier pick.
 #
 # The job is named "Pick the runner". Its check run is "<caller job name> / Pick the runner"; with the caller job
@@ -32,7 +35,8 @@ name: Pick the runner
 #         fallback-runner: '["self-hosted","linux"]'
 #     build:
 #       needs: pick
-#       runs-on: ${{ fromJSON(needs.pick.outputs.runner || '"ubuntu-24.04"') }}
+#       if: ${{ !cancelled() }}
+#       runs-on: ${{ fromJSON(needs.pick.outputs.runner || '["self-hosted","linux"]') }}
 #       steps: [...]
 #
 # A job that calls a workflow with `uses:` takes one runner label, not a runs-on list, so pass `needs.pick.outputs.label`

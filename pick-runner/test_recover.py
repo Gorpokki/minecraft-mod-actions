@@ -45,14 +45,31 @@ class RecoverTest(unittest.TestCase):
     def test_no_step_failure_without_a_billing_note_stays_failed(self):
         self.assertEqual(run([job(1)], {1: [{'message': 'The runner lost contact'}]})[1], [])
 
-    def test_refused_pick_job_alone_is_not_rerun(self):
-        self.assertEqual(run([job(1, name='pick / Pick the runner')], {1: [BILLING]})[1], [])
+    def test_refused_pick_job_alone_reruns_the_run_once(self):
+        # The picker ran no code, so nothing fell back (Craftworld PR 182: every job after it was skipped or refused).
+        message, posted = run([job(1, name='pick / Pick the runner'), job(2, conclusion='skipped')], {1: [BILLING]})
+        self.assertEqual(posted, [f'{BASE}/actions/runs/9/rerun'])
+        self.assertIn('pick / Pick the runner', message)
 
-    def test_refused_pick_job_does_not_hide_a_refused_payload(self):
+    def test_refused_pick_job_and_payload_rerun_once(self):
         jobs = [job(1, name='pick / Pick the runner'), job(2)]
         message, posted = run(jobs, {1: [BILLING], 2: [BILLING]})
-        self.assertEqual(len(posted), 1)
-        self.assertIn('build', message)
+        self.assertEqual(posted, [f'{BASE}/actions/runs/9/rerun'])
+        self.assertIn('pick / Pick the runner, build', message)
+
+    def test_refused_pick_job_beside_a_successful_job_reruns_the_run_once(self):
+        # A metadata check passed, the picker was refused, and the build that needs the picker was skipped.
+        jobs = [job(1, name='meta', conclusion='success', steps=2), job(2, name='pick / Pick the runner'),
+                job(3, conclusion='skipped')]
+        message, posted = run(jobs, {2: [BILLING]})
+        self.assertEqual(posted, [f'{BASE}/actions/runs/9/rerun'])
+        self.assertIn('pick / Pick the runner', message)
+
+    def test_refused_pick_job_with_an_ordinary_failure_stays_failed(self):
+        # The job after the picker ran on the caller's fallback and its tests failed: that failure is real.
+        message, posted = run([job(1, name='pick / Pick the runner'), job(2, steps=2)], {1: [BILLING]})
+        self.assertEqual(posted, [])
+        self.assertIn('stays failed', message)
 
     def test_successful_run_is_never_rerun(self):
         self.assertEqual(run([job(1, conclusion='success', steps=2)], {})[1], [])
