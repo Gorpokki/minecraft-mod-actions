@@ -2,7 +2,8 @@
 """Re-run a finished run once when GitHub refused one of its jobs for billing.
 
 A refused job fails with no steps and a billing annotation. Any other failure ran steps, so it is real and the run
-stays failed. The refused pick job is skipped: the picker already falls back in that attempt.
+stays failed. A refused pick job counts too, unless another job failed after it ran steps: the picker ran no code,
+so nothing fell back, but a job that ran steps and failed is a real failure.
 """
 import json
 import os
@@ -24,7 +25,7 @@ def call(method, url, token):
 
 
 def refused_for_billing(job, get, base):
-    if job.get('conclusion') != 'failure' or job.get('steps') or job.get('name', '').endswith(PICK):
+    if job.get('conclusion') != 'failure' or job.get('steps'):
         return False
     return any(REFUSED in note.get('message', '') for note in get(f'{base}/check-runs/{job["id"]}/annotations'))
 
@@ -38,7 +39,9 @@ def recover(env, get=None, post=None):
     run = env['RUN_ID']
     # ponytail: first 100 jobs only; paginate if a run ever has more.
     jobs = get(f'{base}/actions/runs/{run}/jobs?filter=latest&per_page=100')['jobs']
-    names = [job['name'] for job in jobs if refused_for_billing(job, get, base)]
+    failed = any(job.get('conclusion') == 'failure' and job.get('steps') for job in jobs)
+    names = [job['name'] for job in jobs
+             if not (failed and job['name'].endswith(PICK)) and refused_for_billing(job, get, base)]
     if not names:
         return 'No job was refused for billing. The failure is real, so the run stays failed.'
     post(f'{base}/actions/runs/{run}/rerun')
