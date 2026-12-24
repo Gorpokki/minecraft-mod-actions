@@ -66,6 +66,7 @@ jobs:
       checks: read
     container:
       image: python:3.11.17-trixie@sha256:50cfccc707e8721201ee018bfd7f6a85d8eacf49c4f9f75833a2aba09a10411f
+      options: --memory=2g --memory-swap=2g
     steps:
       - name: Check out the recover script
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

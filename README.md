@@ -118,7 +118,7 @@ Set `sync-paths` to the directories that hold code copied from upstream, one git
 
 ### Run on your own runner, or skip a job
 
-A job that starts with `uses:` cannot choose its runner, so the workflow takes it as an input. `runs-on` is one runner label and defaults to `ubuntu-24.04`, so a caller that does not set it runs as before. Pass the label of a self-hosted runner to run every job there. The `code` job, and the canary job when enabled, run in a container, so that runner needs Docker.
+A job that starts with `uses:` cannot choose its runner, so the workflow takes it as an input. `runs-on` is one runner label and defaults to `ubuntu-24.04`, so a caller that does not set it runs as before. Pass the label of a self-hosted runner to run every job there. The `code` job, and the canary job when enabled, run in a container, so that runner needs Docker. Every job container in these workflows is limited to 2 GiB of memory and no swap, on hosted and self-hosted runners alike. A process that needs more is killed, and its job can fail.
 
 Set `java: false` when the repository has no Gradle build, and `prose: false` when it has no `.vale.ini`. Both default to `true`. A skipped job shows as skipped in the run.
 
