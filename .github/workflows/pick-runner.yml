@@ -85,6 +85,7 @@ jobs:
       actions: read
     container:
       image: python:3.11.17-trixie@sha256:50cfccc707e8721201ee018bfd7f6a85d8eacf49c4f9f75833a2aba09a10411f
+      options: --memory=2g --memory-swap=2g
     outputs:
       runner: ${{ steps.pick.outputs.runner }}
       label: ${{ steps.pick.outputs.label }}
