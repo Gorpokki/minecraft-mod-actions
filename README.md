@@ -18,7 +18,7 @@ Licensed under the MIT License (see `LICENSE`). The tools these actions download
 | [`diff-coverage`](diff-coverage) | Composite action | Fails when changed lines are covered below a floor; runs diff-cover with pipx, else a venv, else pip --user |
 | [`.github/workflows/gate-tamper.yml`](.github/workflows/gate-tamper.yml), [`gate-tamper`](gate-tamper) | Reusable workflow, composite action | Fails a pull request that changes a quality gate or adds a suppression marker, until a person other than the author approves it |
 | [`.github/workflows/pick-runner.yml`](.github/workflows/pick-runner.yml), [`pick-runner`](pick-runner) | Reusable workflow, composite action | Picks a GitHub-hosted runner, or your fallback runner when GitHub last refused a hosted job or the evidence cannot be read. Reads recent completed runs and the earlier attempts of the current run, so a re-run of a refused run falls back too. Runner labels are inputs only. Outputs `runner` (feed it to `fromJSON`) and `label`. Check run name: `<caller job name> / Pick the runner`, for example `pick / Pick the runner` |
-| [`.github/workflows/recover-runner.yml`](.github/workflows/recover-runner.yml), [`pick-runner/recover.py`](pick-runner/recover.py) | Reusable workflow | The recover mode of the runner picker, a separate file because a called workflow cannot ask for more permissions than the caller grants. Call it from a `workflow_run` job. When a finished run failed and GitHub refused one of its jobs for billing, it re-runs the run once, never more. A failure that ran steps stays failed. The caller grants `actions: write` and `checks: read`; pick callers keep `actions: read` only. The job runs on the `fallback-runner` input |
+| [`.github/workflows/recover-runner.yml`](.github/workflows/recover-runner.yml), [`pick-runner/recover.py`](pick-runner/recover.py) | Reusable workflow | The recover mode of the runner picker, a separate file because a called workflow cannot ask for more permissions than the caller grants. Call it from a `workflow_run` job. When a finished run failed and GitHub refused one of its jobs for billing, it re-runs the run once, never more. A failure that ran steps stays failed. It reads only the first 100 jobs of the run and does not paginate. The caller grants `actions: write` and `checks: read`; pick callers keep `actions: read` only. The job runs on the `fallback-runner` input |
 
 Call the quality workflow on `pull_request`, and also on `push` and `workflow_dispatch` if you want. See [Run on push and manual dispatch](#run-on-push-and-manual-dispatch).
 
@@ -45,7 +45,7 @@ jobs:
 
 `actions-ref` must be the same commit as the pin on `uses:`. The workflow checks out its composite actions at that commit.
 
-Your repository supplies the configs the jobs read: `.qlty/qlty.toml` and `.qlty/configs/` (including the PMD rule set), `.vale.ini`, and the Gradle tasks you name in the inputs. See the comments at the top of `quality.yml` for every input.
+Your repository supplies the configs the jobs read: `.qlty/qlty.toml` and `.qlty/configs/` (including the PMD rule set), `.vale.ini`, and the Gradle tasks you name in the inputs. Each input has a description under `on.workflow_call.inputs` in [`quality.yml`](.github/workflows/quality.yml).
 
 Set `changed-lines-only: true` to gate only changed lines, for example on a pull request that merges upstream code. Vale prose checks every Markdown file in both modes.
 
@@ -167,6 +167,33 @@ Pin every `uses:` to a full 40-character commit SHA with the release in a commen
 [GitHub's hardening guide](https://docs.github.com/en/actions/reference/security/secure-use) gives the reasoning. Keep `permissions: contents: read` on the caller, as above. A called workflow can lower the token's scope but never raise it.
 
 The action repository's own `uses:` lines follow the same rule.
+
+## Use the runner picker
+
+See the `pick-runner.yml` row under [What is in here](#what-is-in-here) for what it reads and outputs.
+
+- Grant `actions: read` to the job that calls the workflow. A called workflow cannot raise its token.
+- The picker job starts on the hosted runner. With a `fallback-runner`, a whole-run retry puts the picker itself on the fallback, even after an ordinary failure. Job placement cannot read refusal evidence, but the picker still uses that evidence to choose the runner for your jobs.
+- The picker job runs in a container, so the fallback runner needs Docker. If the fallback is offline, the retry's picker queues. With no fallback, the picker always uses the hosted runner.
+- The picker job is `continue-on-error`, so a caller that reads an empty output keeps its own default.
+- GitHub can refuse the hosted picker job for billing. Then no step runs and both outputs are empty. A caller with a fallback must therefore default to that fallback, and the job that needs the picker must run on `!cancelled()`, because a failed needed job skips its dependents otherwise.
+- "Re-run all jobs" picks again. "Re-run failed jobs" keeps the earlier pick.
+
+## Work on this repository
+
+`tests/test_workflow_scans.py` runs the scan steps of `quality.yml` outside GitHub Actions. It depends on these facts:
+
+- PyYAML reads the workflow `on` key as `True`.
+- `zizmorcore/zizmor-action` installs zizmor from its PyPI wheel. The CI job must install the same zizmor version with pip.
+- The workflow-level `BASE` value uses `format()`, which the test's expression evaluator does not know. The test passes the base branch itself.
+- Each job starts from a fresh checkout, without the composite actions that an earlier job checked out.
+- A self-hosted runner can leave the workspace owned by another user, for example after a container job. Git then does not trust the repository, and `git diff` exits 129 unless the job trusts the workspace. The test for this sets `GIT_TEST_ASSUME_DIFFERENT_OWNER=1` and `GIT_CONFIG_NOSYSTEM=1`. The second variable drops a system `safe.directory`, such as one a hosted runner image sets.
+
+In `quality.yml`, the `code` and `workflows` jobs check out the composite actions into `.mma-actions` after their scans, so Qlty, poutine and zizmor never see those files.
+
+`.github/zizmor.yml` ignores the `self-repository` rule for `quality.yml` and `gate-tamper.yml`. They run this repository's actions from `.mma-actions` in a caller's run. `$/` would point at the caller's repository.
+
+Source `node-policy/setup.sh` from a Bash step, and pass it a temporary directory that belongs to that step. It installs Node there, not in the runner's shared tool cache.
 
 ## Third-party tools and licenses
 

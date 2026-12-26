@@ -13,4 +13,21 @@ Every problem is printed, then the step exits 1. The changed file list comes fro
 
 The workflow input `code-extensions` sets the extensions that count as code, separated by spaces or commas. Empty means `java kt kts gradle groovy py sh bash js mjs ts tsx jsx rs c cc cpp h hpp ps1 yml yaml`. `json` is not code.
 
+## Call the workflow
+
+Use the normal `pull_request` event. Trigger on `opened`, `edited`, `synchronize` and `reopened`, so the check reports for body edits and for each new commit. Grant `pull-requests: read`. Pin `uses:` and `actions-ref` to the same commit.
+
+```yaml
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+permissions:
+  pull-requests: read
+jobs:
+  pr-body:
+    uses: Gorpokki/minecraft-mod-actions/.github/workflows/pr-body-lint.yml@<40-char-sha> # vX.Y.Z
+    with:
+      actions-ref: <the same 40-char-sha>
+```
+
 Run the tests with `python3 -m unittest discover -s pr-body-lint`.
