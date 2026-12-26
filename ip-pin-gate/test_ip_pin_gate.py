@@ -8,7 +8,6 @@ from pathlib import Path
 
 import ip_pin_gate as gate
 
-# Built from parts so this file holds no real-looking pin of its own. Every value is synthetic.
 v4 = lambda *octets: '.'.join(map(str, octets))
 v6 = lambda *groups: ':'.join(groups)
 HOST = v4(10, 20, 30, 40)

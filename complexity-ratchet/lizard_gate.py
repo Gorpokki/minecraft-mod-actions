@@ -50,7 +50,6 @@ def parameter_type(parameter):
 SOURCES = ('.py', '.js', '.cjs', '.cs', '.java')
 NODE_READERS = {'.ts': 'TypeScriptReader', '.tsx': 'TSXReader', '.mjs': 'JavaScriptReader'}
 
-# Files that run the gates or hold their thresholds. A sync path may never cover one of them.
 PROTECTED = ('.github/**', '**/action.yml', '**/action.yaml', '.qlty/**', '.vale.ini', '.vale/**',
              '.poutine.yml', '.poutine.yaml', '**/*.gradle', '**/*.gradle.kts', '**/gradle.properties')
 
