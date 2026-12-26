@@ -1,37 +1,5 @@
 name: Recover after a billing refusal
 
-# Reusable workflow, the recover mode of the runner picker. Call it from a `workflow_run` job. When a finished run
-# failed and GitHub refused one of its jobs for billing, it re-runs the whole run once, so the picker
-# (pick-runner.yml) chooses again. It never waives a refusal, and it never re-runs a failure that ran steps. A
-# refused job has no steps and carries a billing annotation. A refused "Pick the runner" job counts too, unless
-# another job failed after it ran steps: it ran no code, so nothing fell back, and the re-run puts the picker on the
-# fallback.
-#
-# It re-runs attempt 1 only, and only a run of the calling repository, never a fork. The job runs on the fallback
-# runner, because hosted jobs are refused when billing refuses them. It has no outputs.
-#
-# This is a separate file from pick-runner.yml on purpose. A called workflow cannot ask for more than the caller
-# grants, and GitHub checks this for every job in the file, also a skipped one. A recover job inside pick-runner.yml
-# would make every caller that grants `actions: read` only fail with `startup_failure`. Here only the recover caller
-# grants `actions: write` and `checks: read`.
-#
-# Every runner label is a caller input. The caller pins this workflow by full SHA:
-#
-#   on:
-#     workflow_run:
-#       workflows: ['Repo checks']
-#       types: [completed]
-#   permissions: {}
-#   jobs:
-#     recover:
-#       permissions:
-#         actions: write
-#         checks: read
-#       uses: Gorpokki/minecraft-mod-actions/.github/workflows/recover-runner.yml@<40-char-sha> # vX.Y.Z
-#       with:
-#         actions-ref: <the same 40-char-sha>
-#         fallback-runner: '["self-hosted","linux"]'
-
 on:
   workflow_call:
     inputs:
@@ -53,7 +21,6 @@ permissions: {}
 jobs:
   recover:
     name: Re-run after a billing refusal
-    # One automatic re-run: attempt 1 only, same repository only (never a fork), failed runs only.
     if: >-
       ${{ github.event_name == 'workflow_run'
           && github.event.workflow_run.conclusion == 'failure'

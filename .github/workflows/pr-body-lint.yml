@@ -1,19 +1,5 @@
 name: PR body lint
 
-# Reusable check that a pull request body carries the standard sections:
-#   - the headings Context, Change, Evidence, Merge Danger and Not covered, each once, as level-2 headings.
-#     A research pull request may use "Executive summary" in place of Change.
-#   - a show-me sketch in the Change section: a fenced code block, a Mermaid block or an image.
-#   - the words "before" and "after" in the Evidence section.
-#   - a "Code quality:" line with at least one digit, when the pull request changes a code file.
-# Default mode uses the event body and fetches changed files only when it needs a Code quality line.
-# Set show-me-only: true to read the live PR body and check only the sketch and Before/After evidence.
-# Neither mode checks out the caller's source.
-#
-# The job is named "Check PR body". Its check run is named "<caller job name> / Check PR body", where the caller
-# job name is the `name:` of the caller job, or its id when it has no `name:`. With the caller job below the check
-# is "pr-body / Check PR body". A repository lists that exact string as a required check.
-#
 # The caller grants pull-requests: read. Trigger on opened, edited, synchronize and reopened so the check
 # reports for body edits and each new commit. Use the normal pull_request event. A caller job:
 #
