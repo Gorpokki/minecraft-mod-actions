@@ -1,6 +1,5 @@
 name: CI
 
-# Lints this repository. Pull requests only: nothing here runs on push.
 on:
   pull_request:
     branches: [main]
@@ -120,5 +119,4 @@ jobs:
           path: .mma-actions
           persist-credentials: false
       - name: Pass only when the complexity gate fails on a planted fixture
-        # Mirrors the caller layout: the canary's own steps use ./.mma-actions/complexity-ratchet.
         uses: ./.mma-actions/complexity-canary # zizmor: ignore[self-repository]

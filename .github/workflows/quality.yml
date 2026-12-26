@@ -210,7 +210,6 @@ jobs:
           tar -xJf qlty.tar.xz -C bin --strip-components=1
           tar -xzf poutine.tar.gz -C bin poutine
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      # Plugin versions, configs and reasoned ignores: .qlty/qlty.toml and .qlty/configs/.
       - name: Lint with every Qlty plugin in .qlty/qlty.toml
         run: |
           if [ "$CHANGED_LINES_ONLY" = true ]; then
@@ -218,11 +217,9 @@ jobs:
           else
             qlty check --all --no-formatters --no-progress --fail-level "$QLTY_FAIL_LEVEL"
           fi
-      # The lint step above checks only changed lines here, so run the actionlint plugin again on every file.
       - name: Lint whole workflow files with the Qlty actionlint plugin
         if: ${{ !cancelled() && inputs.changed-lines-only && inputs.workflow-scan-scope == 'whole' }}
         run: qlty check --all --filter actionlint --no-formatters --no-progress --fail-level "$QLTY_FAIL_LEVEL"
-      # `qlty smells` exits 0 either way. The sarif-changed-lines action decides what fails.
       - name: Collect Qlty code smells
         if: ${{ !cancelled() }}
         run: |
@@ -231,9 +228,6 @@ jobs:
           else
             qlty smells --all --sarif --quiet --no-snippets > "$RUNNER_TEMP/smells.sarif"
           fi
-      # Qlty upstream mode reports qlty:file-complexity on the whole of each changed file against an absolute
-      # threshold. Measure the merge base with the same binary and the same .qlty config, so the gate below fails only
-      # a new or higher count. Qlty measures nothing outside a git checkout, so the base is a git worktree.
       - name: Measure Qlty code smells on the diff base
         if: ${{ !cancelled() && inputs.changed-lines-only }}
         run: |
@@ -244,7 +238,6 @@ jobs:
           [ ! -e .qlty ] || cp -R .qlty "$RUNNER_TEMP/qlty-base/.qlty"
           cd "$RUNNER_TEMP/qlty-base"
           qlty smells --all --no-duplication --sarif --quiet --no-snippets > "$RUNNER_TEMP/smells-base.sarif"
-      # When it gates changed lines, poutine writes SARIF and exits 0. The poutine gate below decides what fails.
       - name: Check workflows for supply-chain risks
         if: ${{ !cancelled() }}
         run: |
@@ -281,11 +274,6 @@ jobs:
         run: |
           python3 -m pip install --quiet --require-hashes --only-binary=:all: --target "$RUNNER_TEMP/lizard" \
             -r .mma-actions/complexity-ratchet/requirements.txt
-      # Lizard misreads some record declarations and then skips a file's functions.
-      # Add complexity rules to the PMD config as a backup.
-      # pr-base turns on the sentinel in both modes: the step fails when the pull request changes a source file
-      # but pathspec and extensions match no tracked file. On a run with no pull request, such as a push or a
-      # workflow_dispatch, github.base_ref is empty and it stays off.
       - name: Fail functions above the complexity limits
         if: ${{ !cancelled() }}
         env:
@@ -368,7 +356,6 @@ jobs:
           mkdir -p bin
           tar -xzf zizmor.tar.gz -C bin zizmor
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      # The same zizmor options as the step above, with SARIF output. zizmor exits 0 on findings in SARIF format.
       - name: Collect zizmor findings
         if: ${{ inputs.changed-lines-only && inputs.workflow-scan-scope != 'whole' }}
         run: zizmor --persona=regular --collect=default --no-online-audits --color=never --format=sarif -- .github/workflows > "$RUNNER_TEMP/zizmor.sarif"
@@ -473,7 +460,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # Vale with a style named in .vale.ini; any alert fails, including suggestions.
       - name: Fail on any Vale alert
         uses: vale-cli/vale-action@518a9136acc6e6668ce7c00d367051e0941e87ff # v3.0.0
         with:
@@ -494,8 +480,6 @@ jobs:
       image: python:3.11.17-trixie@sha256:50cfccc707e8721201ee018bfd7f6a85d8eacf49c4f9f75833a2aba09a10411f
       options: --memory=2g --memory-swap=2g
     steps:
-      # This repository at actions-ref. The canary plants its fixture in a new repository under RUNNER_TEMP, so files an
-      # earlier job left in the workspace on a reused self-hosted runner are never scored or changed.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: Gorpokki/minecraft-mod-actions

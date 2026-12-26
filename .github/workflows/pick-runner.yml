@@ -1,19 +1,9 @@
 name: Pick the runner
 
-# Reusable workflow that picks a GitHub-hosted runner first and falls back to another runner when GitHub refused to
-# start a hosted job. A refused job is a failed job with no steps and no runner. The picker reads the jobs of the
-# calling repository's newest completed runs in a time window, and of the earlier attempts of the current run. It
-# picks the fallback when the hosted job that started last was refused, or when it cannot read the evidence. It
-# ignores jobs that carry `self-hosted` or any label of the fallback, because those do not show whether GitHub hosts
-# runners. A re-run of a refused run falls back too, because the refused attempt is read: it is in no completed run
-# until the re-run ends.
-#
 # The picker job starts on the hosted runner. With a fallback supplied, a whole-run retry puts the picker on the
 # fallback even after an ordinary failure. Job placement cannot read refusal evidence, but the picker still uses
 # that evidence to choose the runner for the caller's jobs. The fallback needs Docker; if it is offline, the
 # retry's picker queues. With no fallback, the picker always uses the hosted runner.
-#
-# Every runner label is a caller input. Nothing here names a machine, a farm or an organisation.
 #
 # The caller grants `actions: read` to the job that calls this workflow, because a called workflow cannot raise its
 # token. The picker job is `continue-on-error`, so a caller that reads an empty output keeps its own default.
@@ -21,26 +11,6 @@ name: Pick the runner
 # default of a caller that has a fallback is that fallback, and the job that needs the picker runs on `!cancelled()`,
 # because a failed needed job skips its dependents otherwise.
 # Re-run all jobs of a run to pick again: re-running only the failed jobs keeps the earlier pick.
-#
-# The job is named "Pick the runner". Its check run is "<caller job name> / Pick the runner"; with the caller job
-# below it is "pick / Pick the runner".
-#
-#   jobs:
-#     pick:
-#       permissions:
-#         actions: read
-#       uses: Gorpokki/minecraft-mod-actions/.github/workflows/pick-runner.yml@<40-char-sha> # vX.Y.Z
-#       with:
-#         actions-ref: <the same 40-char-sha>
-#         fallback-runner: '["self-hosted","linux"]'
-#     build:
-#       needs: pick
-#       if: ${{ !cancelled() }}
-#       runs-on: ${{ fromJSON(needs.pick.outputs.runner || '["self-hosted","linux"]') }}
-#       steps: [...]
-#
-# A job that calls a workflow with `uses:` takes one runner label, not a runs-on list, so pass `needs.pick.outputs.label`
-# to the `runs-on` input of such a callee.
 
 on:
   workflow_call:
@@ -99,7 +69,6 @@ jobs:
           persist-credentials: false
       - id: pick
         name: Pick the hosted or the fallback runner
-        # Mirrors the caller layout: the action is checked out into .mma-actions above.
         uses: ./.mma-actions/pick-runner # zizmor: ignore[self-repository]
         with:
           fallback-runner: ${{ inputs.fallback-runner }}
