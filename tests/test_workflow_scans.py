@@ -23,14 +23,12 @@ import yaml
 REPO = Path(__file__).resolve().parent.parent
 WORKFLOW = yaml.safe_load((REPO / '.github/workflows/quality.yml').read_text(encoding='utf-8'))
 JOBS = WORKFLOW['jobs']
-# PyYAML reads the `on` key as True.
 INPUTS = WORKFLOW[True]['workflow_call']['inputs']
 SCANS = {'workflows': None, 'code': ('Trust the workspace for git', 'Check the workflow-scan-scope input',
                                      'Find the diff base',
                                      'Check workflows for supply-chain risks',
                                      'Check out the composite actions',
                                      'Fail on poutine findings on changed lines')}
-# zizmor-action installs zizmor from its PyPI wheel. The CI job installs the same version with pip.
 ZIZMOR = shutil.which('zizmor')
 PULL_REQUEST = {'GITHUB_EVENT_NAME': 'pull_request', 'GITHUB_BASE_REF': 'main'}
 EXPRESSION = re.compile(r'\$\{\{\s*(.+?)\s*\}\}')
@@ -99,7 +97,6 @@ def runs(step, passed, context):
 
 def workflow_env(context, base):
     """The workflow-level env of quality.yml for one call."""
-    # BASE uses format(), which this evaluator does not know; the test passes the base branch itself.
     env = {k: as_env(resolve(v, context)) for k, v in WORKFLOW['env'].items() if k != 'BASE'}
     return {**env, 'BASE': base}
 
@@ -175,7 +172,6 @@ class Runner:
 
     def job(self, name, changed_lines_only, base, steps=None, scope='', event=None):
         """Run the named steps of a job; return True when the job passes."""
-        # Each job starts from a fresh checkout, without the composite actions an earlier job checked out.
         shutil.rmtree(self.workspace / '.mma-actions', ignore_errors=True)
         context, env = call(changed_lines_only, scope, base, event or PULL_REQUEST)
         context['runner.temp'] = str(self.temp)
@@ -255,9 +251,6 @@ class WorkflowScanTest(unittest.TestCase):
         self.assertEqual({'workflows': True, 'code': True}, self.scan(runner, True), runner.log)
 
     def test_changed_lines_pass_in_a_workspace_another_user_owns(self):
-        # A self-hosted runner can leave the workspace owned by another user, for example after a container job.
-        # git then does not trust the repository, and `git diff` exits 129 unless the job trusts the workspace.
-        # GIT_CONFIG_NOSYSTEM drops a system safe.directory, such as one a hosted runner image sets.
         runner = self.pull_request(lambda w: (w / 'README.md').write_text('# fixture, changed\n'),
                                    {'GIT_TEST_ASSUME_DIFFERENT_OWNER': '1', 'GIT_CONFIG_NOSYSTEM': '1'})
         self.assertEqual({'workflows': True, 'code': True}, self.scan(runner, True), runner.log)

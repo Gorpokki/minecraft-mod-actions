@@ -37,7 +37,6 @@ def recover(env, get=None, post=None):
     post = post or (lambda url: call('POST', url, token))
     base = f'{env["GITHUB_API_URL"]}/repos/{env["GITHUB_REPOSITORY"]}'
     run = env['RUN_ID']
-    # ponytail: first 100 jobs only; paginate if a run ever has more.
     jobs = get(f'{base}/actions/runs/{run}/jobs?filter=latest&per_page=100')['jobs']
     failed = any(job.get('conclusion') == 'failure' and job.get('steps') for job in jobs)
     names = [job['name'] for job in jobs
