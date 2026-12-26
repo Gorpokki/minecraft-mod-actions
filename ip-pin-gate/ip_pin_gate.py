@@ -21,10 +21,8 @@ import sarif_changed_lines  # noqa: E402  the diff reader of the changed-line ga
 
 V4 = re.compile(r'(?<![\w.])(?<![A-Za-z_]-)(\d{1,3}(?:\.\d{1,3}){3})(?:/(\d{1,3}))?(?!\w|\.\w|-[A-Za-z])')
 V6 = re.compile(r'(?<![\w:.])([0-9A-Fa-f.]*(?::[0-9A-Fa-f.]*){2,})(?:%[\w.-]+)?(?:/(\d{1,3}))?(?![\w:])')
-# A version number: after a `version` key, or in the path of a URL (after its authority).
 VERSION_KEY = re.compile(r'version["\']?\s*[:=]\s*["\']?$', re.IGNORECASE)
 URL_PATH = re.compile(r'://[^\s/]+/\S*$')
-# Keys that define a network, where `gateway/prefix` interface form is allowed.
 NETWORK_KEY = re.compile(r'\b(?:subnet|network|cidr|ip_?range)["\']?\s*[:=]\s*["\']?$', re.IGNORECASE)
 EXAMPLE_NETWORKS = [ipaddress.ip_network(n) for n in ('192.0.2.0/24', '198.51.100.0/24', '203.0.113.0/24', '2001:db8::/32')]
 

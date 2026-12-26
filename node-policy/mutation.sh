@@ -4,7 +4,6 @@ set -euo pipefail
 actions=$1
 work=$2
 config=$3
-# Read only the caller's checked-in scope and command; reporting policy belongs here.
 git --literal-pathspecs ls-files --error-unmatch -- "$config" >/dev/null
 [[ -f "$config" && ! -L "$config" ]] || { echo 'Expected a tracked Stryker JSON file.' >&2; exit 1; }
 node --input-type=commonjs - "$config" "$work/stryker.json" <<'JS'

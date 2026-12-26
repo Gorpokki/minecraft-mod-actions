@@ -25,8 +25,6 @@ import re
 import sys
 import urllib.request
 
-# Workflows, tool configs, thresholds and baselines of the quality workflow: a directory (trailing /), a file, or a
-# glob, relative to the repository root.
 DEFAULT_PATHS = (
     '.github/workflows/',
     '.github/zizmor.yml',
@@ -37,15 +35,11 @@ DEFAULT_PATHS = (
     '.github/poutine.yml',
 )
 
-# Gradle build files, where the caller keeps its PIT mutation floor and JaCoCo coverage rules.
 GRADLE_FILES = ('build.gradle', 'build.gradle.kts', 'gradle.properties')
 
-# Keys of the PIT and JaCoCo thresholds in a Gradle build.
 THRESHOLD_KEYS = ('mutationThreshold', 'mutationScore', 'coverageThreshold', 'testStrengthThreshold',
                   'minimum', 'maximum', 'limit')
 
-# Inline suppression markers of the tools the quality workflow runs, with the tool that honours each one.
-# poutine has no inline marker; its skips live in .poutine.yml, which DEFAULT_PATHS covers.
 MARKERS = (
     ('lizard', re.compile(r'#lizard forgive|GENERATED CODE')),
     ('Qlty', re.compile(r'qlty-ignore')),
@@ -56,7 +50,6 @@ MARKERS = (
     ('PIT', re.compile(r'@[\w.]*(?:DoNotMutate|CoverageIgnore)\b')),
 )
 
-# Author associations of a reviewer whose approval counts.
 TRUSTED = ('OWNER', 'MEMBER', 'COLLABORATOR')
 
 
