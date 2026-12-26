@@ -1,19 +1,5 @@
 name: PR body lint
 
-# The caller grants pull-requests: read. Trigger on opened, edited, synchronize and reopened so the check
-# reports for body edits and each new commit. Use the normal pull_request event. A caller job:
-#
-#   on:
-#     pull_request:
-#       types: [opened, edited, synchronize, reopened]
-#   permissions:
-#     pull-requests: read
-#   jobs:
-#     pr-body:
-#       uses: Gorpokki/minecraft-mod-actions/.github/workflows/pr-body-lint.yml@<40-char-sha> # vX.Y.Z
-#       with:
-#         actions-ref: <the same 40-char-sha>
-
 on:
   workflow_call:
     inputs:

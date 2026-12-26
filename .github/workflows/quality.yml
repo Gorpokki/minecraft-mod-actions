@@ -246,7 +246,6 @@ jobs:
           else
             poutine analyze_local . --quiet --fail-on-violation
           fi
-      # Checked out after the scans above, so Qlty and poutine never see these files.
       - name: Check out the composite actions
         if: ${{ !cancelled() }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -359,7 +358,6 @@ jobs:
       - name: Collect zizmor findings
         if: ${{ inputs.changed-lines-only && inputs.workflow-scan-scope != 'whole' }}
         run: zizmor --persona=regular --collect=default --no-online-audits --color=never --format=sarif -- .github/workflows > "$RUNNER_TEMP/zizmor.sarif"
-      # Checked out after the scan, so zizmor never sees these files.
       - name: Check out the composite actions
         if: ${{ inputs.changed-lines-only && inputs.workflow-scan-scope != 'whole' }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

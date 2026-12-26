@@ -24,7 +24,6 @@ runs:
         COGNITIVE_MAX: ${{ inputs.cognitive-max }}
         PATHSPEC: ${{ inputs.pathspec }}
         EXTENSIONS: ${{ inputs.extensions }}
-      # GIT_DIR and GIT_WORK_TREE name a directory this step just made with mktemp; no input reaches GITHUB_ENV.
       run: | # zizmor: ignore[github-env]
         repo=$(mktemp -d "$RUNNER_TEMP/complexity-canary.XXXXXX")
         cd "$repo"
