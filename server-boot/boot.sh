@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Starts a dedicated server, waits for the ready line, sends `stop`, then checks the log.
-# Inputs arrive as SB_* environment variables from action.yml.
 set -uo pipefail
 
 cd "$SB_DIR" || exit 1
@@ -8,13 +6,12 @@ log="$SB_LOG"
 rm -f console "$log"
 mkfifo console
 
-finish() { # result, exit code
+finish() {
   echo "result=$1" >> "$GITHUB_OUTPUT"
   echo "log-path=$(realpath "$log")" >> "$GITHUB_OUTPUT"
   exit "$2"
 }
 
-# setsid gives the server its own process group, so the cleanup step can kill all of it.
 setsid bash -c "$SB_COMMAND" < console > "$log" 2>&1 &
 server=$!
 echo "$server" > "$SB_PIDFILE"
@@ -26,7 +23,6 @@ for ((i = 0; i < SB_TIMEOUT; i++)); do
   if ! kill -0 "$server" 2>/dev/null; then result=exited; break; fi
   sleep 1
 done
-# A server that printed the ready line and then exited still counts as ready.
 if [ "$result" = exited ] && grep -qF -- "$SB_READY" "$log"; then result=ready; fi
 
 if [ "$result" != ready ]; then

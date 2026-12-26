@@ -45,7 +45,6 @@ runs:
         SB_LOG: ${{ inputs.log-file }}
         SB_PIDFILE: ${{ runner.temp }}/server-boot.pid
       run: '"$GITHUB_ACTION_PATH/boot.sh"'
-    # Runs even when the boot step fails or the job is cancelled, so no server outlives the job.
     - name: Kill leftover server processes
       if: always()
       shell: bash
