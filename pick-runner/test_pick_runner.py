@@ -144,7 +144,6 @@ class RerunGapTest(unittest.TestCase):
         self.assertIn('/runs/500/attempts/1/jobs', fake.calls[1])
 
     def test_newer_private_success_does_not_mask_hosted_refusals(self):
-        # Both private pools use custom labels without the default self-hosted label.
         private_labels = ('private-shared', 'private-container')
         refused_jobs = [refused('2026-11-29T21:34:13Z') for _ in range(2)]
         for fallback, other_pool in (private_labels, private_labels[::-1]):
@@ -155,7 +154,6 @@ class RerunGapTest(unittest.TestCase):
                 self.assertEqual((runner, label), (json.dumps(fallback), fallback))
 
     def test_the_same_data_on_a_first_attempt_cannot_see_it(self):
-        # Proof of the gap: without the attempt read the refusal is invisible and the hosted runner is picked again.
         self.assertEqual(picked(self.api({1: [refused()]}), GITHUB_RUN_ATTEMPT='1')[0], '"ubuntu-24.04"')
 
     def test_newest_attempt_decides_then_older_ones_are_read(self):

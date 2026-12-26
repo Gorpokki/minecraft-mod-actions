@@ -25,7 +25,6 @@ WORKFLOW = yaml.safe_load((REPO / '.github/workflows/quality.yml').read_text(enc
 JOBS = WORKFLOW['jobs']
 # PyYAML reads the `on` key as True.
 INPUTS = WORKFLOW[True]['workflow_call']['inputs']
-# The steps of each job that scan workflows. The other code job steps have their own tests.
 SCANS = {'workflows': None, 'code': ('Trust the workspace for git', 'Check the workflow-scan-scope input',
                                      'Find the diff base',
                                      'Check workflows for supply-chain risks',
@@ -33,7 +32,6 @@ SCANS = {'workflows': None, 'code': ('Trust the workspace for git', 'Check the w
                                      'Fail on poutine findings on changed lines')}
 # zizmor-action installs zizmor from its PyPI wheel. The CI job installs the same version with pip.
 ZIZMOR = shutil.which('zizmor')
-# The GitHub variables and event payload fields of a pull request event. A field missing from the event is ''.
 PULL_REQUEST = {'GITHUB_EVENT_NAME': 'pull_request', 'GITHUB_BASE_REF': 'main'}
 EXPRESSION = re.compile(r'\$\{\{\s*(.+?)\s*\}\}')
 
@@ -57,7 +55,6 @@ def term(text, context):
             return (left == right) == equal
     if text.startswith("'") and text.endswith("'"):
         return text[1:-1]
-    # A skipped step has no outputs, and an event without a payload field gives ''.
     if text.startswith(('steps.', 'github.event.')):
         return context.get(text, '')
     return context[text]
@@ -135,7 +132,6 @@ class Runner:
                                      'GITHUB_PATH': str(self.path_file), 'GITHUB_ACTION_PATH': str(action_path),
                                      'GITHUB_WORKSPACE': str(self.workspace), 'GITHUB_ENV': str(self.env_file),
                                      'GITHUB_OUTPUT': str(self.output_file),
-                                     # Steps that run `git config --global` change this file, not the user's.
                                      'GIT_CONFIG_GLOBAL': str(self.temp / 'gitconfig')})
         self.log.append(result.stdout + result.stderr)
         return result.returncode == 0
@@ -190,7 +186,6 @@ class Runner:
         return passed
 
 
-# The scanner tool installs these tests run once, by exact step name. The Lizard install has its own test.
 SCANNER_INSTALLS = ('Install Qlty CLI 0.652.0 and poutine 1.1.6', 'Install zizmor 1.30.1')
 
 
@@ -295,7 +290,6 @@ class WorkflowScanTest(unittest.TestCase):
         self.assertIn("workflow-scan-scope must be changed, whole or empty, not 'Whole'", ''.join(runner.log))
 
 
-# Qlty counts 6 for this file. The fixture's .qlty/qlty.toml sets the qlty:file-complexity threshold to 5.
 COMPLEX = 'def f(a):\n    if a:\n        if a > 1:\n            if a > 2:\n                return 1\n    return 0\n'
 QLTY_CONFIG = 'config_version = "0"\n\n[smells.file_complexity]\nthreshold = 5\n'
 QLTY_STEPS = ('Trust the workspace for git', 'Find the diff base', 'Collect Qlty code smells',
@@ -369,7 +363,6 @@ class ActionlintScopeTest(unittest.TestCase):
                            'cancelled()': False}
                 with self.subTest(changed_lines_only=changed_lines_only, scope=scope):
                     self.assertEqual(changed_lines_only and scope == 'whole', runs(self.STEP, True, context))
-        # It also runs after the changed-lines lint step failed.
         context = {'inputs.changed-lines-only': True, 'inputs.workflow-scan-scope': 'whole', 'cancelled()': False}
         self.assertTrue(runs(self.STEP, False, context))
 
