@@ -23,7 +23,10 @@ for ((i = 0; i < SB_TIMEOUT; i++)); do
   if ! kill -0 "$server" 2>/dev/null; then result=exited; break; fi
   sleep 1
 done
-if [ "$result" = exited ] && grep -qF -- "$SB_READY" "$log"; then result=ready; fi
+if ! kill -0 "$server" 2>/dev/null && grep -qF -- "$SB_READY" "$log"; then
+  echo 'Server printed the ready line, then exited before stop was sent.' >&2
+  result=exited
+fi
 
 if [ "$result" != ready ]; then
   tail -n 200 "$log"
